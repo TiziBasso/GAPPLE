@@ -4,8 +4,12 @@
 
 <div style="@EstiloEtiqueta">
 
-    @* Remitente: renglón propio con todo el ancho (compartido con el transporte no entraba y se pisaban) *@
+    @* Remitente: renglón propio con todo el ancho (compartido con el transporte no entraba y se pisaban).
+       Debajo, en chico, domicilio y CUIT (Ing. Brutos e inicio de actividades van solo en la guía) *@
     <div style="font-size:14pt;font-weight:900;line-height:1.05;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">@Empresa?.Nombre</div>
+    <div style="font-size:6.2pt;font-weight:600;color:#444;margin-top:0.6mm;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
+        @Empresa?.RazonSocial · @Empresa?.Domicilio · C.U.I.T.: @Empresa?.CUIT
+    </div>
 
     @* Transporte: barra de lado a lado. El nombre achica la letra según el largo y pasa a 2 renglones antes que cortarse *@
     <div style="margin-top:2mm;background:#111;color:#fff;border-radius:1.2mm;padding:1.2mm 3mm;display:flex;align-items:center;gap:2.5mm;">

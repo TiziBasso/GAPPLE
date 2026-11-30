@@ -9,9 +9,13 @@
     <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8mm;">
         <div>
             <div style="font-size:22pt;font-weight:900;line-height:1.05;">@Empresa?.Nombre</div>
-            <div style="font-size:8pt;color:#444;margin-top:1.5mm;"><strong>Razón Social:</strong> @Empresa?.RazonSocial</div>
-            <div style="font-size:8pt;color:#444;">@Empresa?.Domicilio</div>
-            <div style="font-size:8pt;color:#444;"><strong>CUIT:</strong> @Empresa?.CUIT</div>
+            <div style="font-size:8.5pt;font-weight:700;margin-top:1.5mm;">@Empresa?.RazonSocial</div>
+            <div style="font-size:8pt;color:#444;line-height:1.35;">
+                <div>@Empresa?.Domicilio</div>
+                <div><strong>C.U.I.T.:</strong> @Empresa?.CUIT</div>
+                <div><strong>Ing. Brutos C.M.:</strong> @Empresa?.IngresosBrutos</div>
+                <div><strong>Inicio de Actividades:</strong> @Empresa?.InicioActividades</div>
+            </div>
         </div>
         <div style="text-align:right;">
             <div style="font-size:16pt;font-weight:800;letter-spacing:2px;">GUÍA DE REMISIÓN</div>

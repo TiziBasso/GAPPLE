@@ -96,8 +96,11 @@ namespace GAPPLE.Shared.Model
     public class DatosEmpresa
     {
         public string Nombre { get; set; } = "ITALCOSMETICA";
-        public string RazonSocial { get; set; } = "Italcosmetica S.A.";
-        public string Domicilio { get; set; }
-        public string CUIT { get; set; }
+        public string RazonSocial { get; set; } = "ITALCOSMETICA S.A.";
+        public string Domicilio { get; set; } = "Caracas 1654, C.A.B.A CP1416";
+        public string CUIT { get; set; } = "30-59820127-3";
+        /// <summary>N° de Ingresos Brutos (Convenio Multilateral).</summary>
+        public string IngresosBrutos { get; set; } = "30-59820127-3";
+        public string InicioActividades { get; set; } = "21-12-83";
     }
 }
