@@ -1,0 +1,165 @@
+@* Etiquetas de envío 10 x 10 cm (SCRUM-163 / 164): se confirma transporte y dirección, se cargan los bultos, se ve la
+   vista previa (una etiqueta por bulto, numeradas 1/N) y se imprimen. "Pasar a Guía" guarda lo cargado y abre la guía.
+   Cierra con un ResultadoEnvioModal (o null si se cancela). Dentro del modal no se abren diálogos de "Cargando": al
+   cerrarse completarían la tarea del modal. *@
+
+@inject ExpedicionEnviosService ExpedicionEnviosService
+@inject DialogService DialogService
+@inject IJSFunction JSFunction
+
+@* Paso actual *@
+<div style="font-size:0.75rem;color:var(--rz-text-secondary-color);margin-bottom:10px;">
+    @if (!vistaPrevia)
+    {
+        <span>Paso 1 de 2 · <strong style="color:var(--rz-text-title-color)">Datos del envío y bultos</strong></span>
+    }
+    else
+    {
+        <span>Paso 2 de 2 · <strong style="color:var(--rz-text-title-color)">Vista previa:</strong> @etiquetas.Count @(etiquetas.Count == 1 ? "etiqueta" : "etiquetas") de 10 × 10 cm, una por bulto</span>
+    }
+</div>
+
+<div style="max-height:60vh;overflow-y:auto;padding:2px 6px 2px 2px;">
+    @if (!vistaPrevia)
+    {
+        <DatosEnvioForm Envio="envio" Transportes="Transportes" Disabled="guardando" />
+    }
+    else
+    {
+        <div style="background:var(--rz-base-200);border-radius:8px;padding:14px;display:flex;flex-direction:column;align-items:center;gap:14px;">
+            @foreach (var etiqueta in etiquetas)
+            {
+                <div style="box-shadow:0 2px 8px rgba(0,0,0,.18);">
+                    <EtiquetaEnvio Envio="envio" Empresa="Empresa" Transporte="@NombreTransporte" Numero="etiqueta.Numero" Total="etiqueta.Total"
+                                   TipoEmpaque="@etiqueta.TipoEmpaque" Ultima="true" ConBorde="true" />
+                </div>
+            }
+        </div>
+
+        @* Lo que se manda a la impresora: solo las etiquetas, en hojas de 10 x 10 cm *@
+        <div id="@idImpresion" style="display:none;">
+            <style>
+                @@page { size: 100mm 100mm; margin: 0; }
+                html, body { margin: 0; padding: 0; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+            </style>
+            @for (int i = 0; i < etiquetas.Count; i++)
+            {
+                var etiqueta = etiquetas[i];
+                <EtiquetaEnvio Envio="envio" Empresa="Empresa" Transporte="@NombreTransporte" Numero="etiqueta.Numero" Total="etiqueta.Total"
+                               TipoEmpaque="@etiqueta.TipoEmpaque" Ultima="@(i == etiquetas.Count - 1)" />
+            }
+        </div>
+    }
+</div>
+
+@if (errores.Any())
+{
+    <RadzenAlert AlertStyle="AlertStyle.Danger" Variant="Variant.Flat" Shade="Shade.Lighter" AllowClose="false" Size="AlertSize.Small" class="rz-mt-3 rz-mb-0">
+        <ul class="rz-m-0" style="padding-left:18px;">
+            @foreach (var error in errores)
+            {
+                <li>@error</li>
+            }
+        </ul>
+    </RadzenAlert>
+}
+
+@* Acciones: volver / cancelar a la izquierda, avanzar a la derecha (la principal al final) *@
+<RadzenStack Orientation="Orientation.Horizontal" JustifyContent="JustifyContent.SpaceBetween" AlignItems="AlignItems.Center" Gap="0.5rem"
+             Style="border-top:1px solid var(--rz-base-200);padding-top:12px;margin-top:14px;">
+    @if (!vistaPrevia)
+    {
+        <RadzenButton Text="Cancelar" ButtonStyle="ButtonStyle.Base" Variant="Variant.Text" Click="Cancelar" Disabled="guardando" />
+        <RadzenStack Orientation="Orientation.Horizontal" Gap="0.5rem">
+            <RadzenButton Text="Pasar a Guía" Icon="arrow_circle_right" ButtonStyle="ButtonStyle.Success" Variant="Variant.Outlined"
+                          Click="PasarAGuia" IsBusy="pasandoAGuia" Disabled="guardando" title="Guarda los datos y abre la guía de remisión" />
+            <RadzenButton Text="Vista previa" Icon="visibility" ButtonStyle="ButtonStyle.Primary" Click="GenerarVistaPrevia" Disabled="guardando" />
+        </RadzenStack>
+    }
+    else
+    {
+        <RadzenButton Text="Volver a editar" Icon="arrow_back" ButtonStyle="ButtonStyle.Base" Variant="Variant.Text" Click="@(() => vistaPrevia = false)" Disabled="guardando" />
+        <RadzenStack Orientation="Orientation.Horizontal" Gap="0.5rem">
+            <RadzenButton Text="Pasar a Guía" Icon="arrow_circle_right" ButtonStyle="ButtonStyle.Success" Variant="Variant.Outlined"
+                          Click="PasarAGuia" IsBusy="pasandoAGuia" Disabled="guardando" title="Guarda los datos y abre la guía de remisión" />
+            <RadzenButton Text="@($"Imprimir {etiquetas.Count} {(etiquetas.Count == 1 ? "etiqueta" : "etiquetas")}")" Icon="print"
+                          ButtonStyle="ButtonStyle.Primary" Click="Imprimir" IsBusy="imprimiendo" Disabled="guardando" />
+        </RadzenStack>
+    }
+</RadzenStack>
+
+@code {
+    [Parameter, EditorRequired] public EnvioExpedicion Envio { get; set; }
+    [Parameter] public List<Transporte> Transportes { get; set; } = new();
+    [Parameter] public DatosEmpresa Empresa { get; set; }
+
+    EnvioExpedicion envio;
+    List<(int Numero, int Total, string TipoEmpaque)> etiquetas = new();
+    List<string> errores = new();
+    bool vistaPrevia, imprimiendo, pasandoAGuia;
+    bool guardando => imprimiendo || pasandoAGuia;
+    string idImpresion;
+
+    string NombreTransporte => EnviosHelper.NombreTransporte(Transportes, envio.CodTransporte, envio.Transporte);
+
+    protected override void OnInitialized()
+    {
+        envio = Envio.Clonar();
+        if (!envio.DetalleBultos.Any())
+            envio.DetalleBultos.Add(new BultoExpedicion { TipoEmpaque = BultoExpedicion.TiposEmpaque[0], Cantidad = 1 });
+        idImpresion = $"impresion-etiquetas-{Guid.NewGuid():N}";
+    }
+
+    bool Validar()
+    {
+        errores = EnviosHelper.Validar(envio);
+        return !errores.Any();
+    }
+
+    void GenerarVistaPrevia()
+    {
+        if (!Validar())
+            return;
+        etiquetas = BultoExpedicion.Etiquetas(envio.DetalleBultos);
+        vistaPrevia = true;
+    }
+
+    async Task Imprimir()
+    {
+        if (!Validar())
+            return;
+
+        // Primero se guarda (bultos, transporte, dirección y quién imprimió): si falla, no se imprime nada
+        imprimiendo = true;
+        var response = await ExpedicionEnviosService.Guardar(envio, 'E');
+        if (!response.IsOk)
+        {
+            imprimiendo = false;
+            errores = EnviosHelper.Errores(response);
+            return;
+        }
+
+        await JSFunction.Imprimir(idImpresion);
+        imprimiendo = false;
+        DialogService.Close(new ResultadoEnvioModal((EnvioExpedicion)response.Data));
+    }
+
+    async Task PasarAGuia()
+    {
+        if (!Validar())
+            return;
+
+        pasandoAGuia = true;
+        var response = await ExpedicionEnviosService.Guardar(envio, null);
+        pasandoAGuia = false;
+        if (!response.IsOk)
+        {
+            errores = EnviosHelper.Errores(response);
+            return;
+        }
+
+        DialogService.Close(new ResultadoEnvioModal((EnvioExpedicion)response.Data, PasarAGuia: true));
+    }
+
+    void Cancelar() => DialogService.Close(null);
+}

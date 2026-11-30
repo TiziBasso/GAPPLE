@@ -1,0 +1,90 @@
+@* Etiqueta de envío térmica de 10 x 10 cm (SCRUM-163): remitente, transporte, N° de pedido y de orden de compra destacados,
+   destinatario y bulto correlativo (1 / Total) con su tipo de empaque.
+   Estilos en línea a propósito: se imprime dentro de un iframe que no carga el CSS de la app. *@
+
+<div style="@EstiloEtiqueta">
+
+    @* Remitente: renglón propio con todo el ancho (compartido con el transporte no entraba y se pisaban).
+       Debajo, en chico, domicilio y CUIT (Ing. Brutos e inicio de actividades van solo en la guía) *@
+    <div style="font-size:14pt;font-weight:900;line-height:1.05;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">@Empresa?.Nombre</div>
+    <div style="font-size:6.2pt;font-weight:600;color:#444;margin-top:0.6mm;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
+        @Empresa?.RazonSocial · @Empresa?.Domicilio · C.U.I.T.: @Empresa?.CUIT
+    </div>
+
+    @* Transporte: barra de lado a lado. El nombre achica la letra según el largo y pasa a 2 renglones antes que cortarse *@
+    <div style="margin-top:2mm;background:#111;color:#fff;border-radius:1.2mm;padding:1.2mm 3mm;display:flex;align-items:center;gap:2.5mm;">
+        <span style="font-size:6pt;font-weight:700;letter-spacing:.5px;color:#cfcfcf;flex-shrink:0;">TRANSPORTE</span>
+        <span style="font-size:@TamanoTransporte(Transporte);font-weight:900;text-transform:uppercase;line-height:1.1;overflow-wrap:anywhere;max-height:2.3em;overflow:hidden;min-width:0;">@(Transporte ?? "-")</span>
+    </div>
+
+    @* N° de pedido y de orden de compra *@
+    <div style="display:flex;border:0.6mm solid #111;border-radius:1.5mm;margin-top:3mm;">
+        <div style="flex:1;min-width:0;text-align:center;padding:1.5mm 1mm;border-right:0.6mm solid #111;">
+            <div style="font-size:6pt;font-weight:700;color:#444;letter-spacing:.4px;">N° PEDIDO</div>
+            <div style="font-size:@TamanoNumero(Envio?.Orden);font-weight:900;line-height:1.15;white-space:nowrap;overflow:hidden;">@Envio?.Orden</div>
+        </div>
+        <div style="flex:1;min-width:0;text-align:center;padding:1.5mm 1mm;">
+            <div style="font-size:6pt;font-weight:700;color:#444;letter-spacing:.4px;">N° ORDEN COMPRA</div>
+            <div style="font-size:@TamanoNumero(Envio?.OrdenCompra);font-weight:900;line-height:1.15;white-space:nowrap;overflow:hidden;">@(string.IsNullOrWhiteSpace(Envio?.OrdenCompra) ? "-" : Envio.OrdenCompra)</div>
+        </div>
+    </div>
+
+    @* Destinatario *@
+    <div style="margin-top:4mm;display:flex;justify-content:space-between;align-items:center;gap:2mm;">
+        <div style="font-size:6.5pt;font-weight:700;color:#555;letter-spacing:.4px;">DESTINATARIO:</div>
+        <div style="font-size:6.5pt;font-weight:800;border:0.3mm solid #9aa3af;background:#eef1f5;border-radius:1mm;padding:0.6mm 1.5mm;white-space:nowrap;">CÓD. CLIENTE: @Envio?.CodCliente</div>
+    </div>
+    <div style="font-size:12.5pt;font-weight:900;text-transform:uppercase;line-height:1.15;margin-top:1mm;max-height:10mm;overflow:hidden;">@Envio?.RazonSocial</div>
+    <div style="font-size:8pt;font-weight:700;text-transform:uppercase;color:#333;line-height:1.2;margin-top:0.8mm;max-height:7.5mm;overflow:hidden;">@Envio?.DireccionEntrega</div>
+
+    @* Bulto correlativo *@
+    <div style="margin-top:auto;border-top:0.3mm solid #b5bcc6;padding-top:2.5mm;display:flex;justify-content:center;">
+        <div style="width:46mm;border:0.5mm solid #111;border-radius:1.5mm;text-align:center;overflow:hidden;">
+            <div style="font-size:6pt;font-weight:700;color:#444;letter-spacing:.5px;padding-top:1mm;">BULTO</div>
+            <div style="line-height:1;padding:0.5mm 0 1.2mm;">
+                <span style="font-size:24pt;font-weight:900;">@Numero</span><span style="font-size:13pt;font-weight:700;color:#666;"> / @Total</span>
+            </div>
+            <div style="background:#111;color:#fff;font-size:7.5pt;font-weight:800;text-transform:uppercase;letter-spacing:.4px;padding:0.8mm 1mm;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">@TipoEmpaque</div>
+        </div>
+    </div>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public EnvioExpedicion Envio { get; set; }
+    [Parameter] public DatosEmpresa Empresa { get; set; }
+    /// <summary>Nombre del transporte (el envío solo tiene el código si se cambió en el formulario).</summary>
+    [Parameter] public string Transporte { get; set; }
+    [Parameter] public int Numero { get; set; }
+    [Parameter] public int Total { get; set; }
+    [Parameter] public string TipoEmpaque { get; set; }
+    /// <summary>La última etiqueta no fuerza salto de página (si no, la impresora saca una etiqueta en blanco).</summary>
+    [Parameter] public bool Ultima { get; set; }
+    /// <summary>Borde gris para la vista previa; en la impresión no va.</summary>
+    [Parameter] public bool ConBorde { get; set; }
+
+    // print-color-adjust: sin esto el navegador no imprime los fondos (salvo que se tilde "Gráficos de fondo") y el
+    // transporte y el tipo de empaque, que van en blanco sobre negro, salen invisibles. Se hereda a toda la etiqueta.
+    string EstiloEtiqueta =>
+        "-webkit-print-color-adjust:exact;print-color-adjust:exact;" +
+        "width:100mm;height:100mm;box-sizing:border-box;padding:4mm;background:#fff;color:#111;font-family:Arial,Helvetica,sans-serif;" +
+        "display:flex;flex-direction:column;overflow:hidden;" +
+        (Ultima ? "" : "page-break-after:always;break-after:page;") +
+        (ConBorde ? "border:1px solid #cfd6df;" : "");
+
+    // La barra tiene ~70 mm para el nombre: hasta ~18 letras entra en un renglón a 12pt; los más largos bajan de tamaño
+    // y, si aun así no entran, pasan a un segundo renglón
+    static string TamanoTransporte(string valor) => (valor?.Length ?? 0) switch
+    {
+        <= 18 => "12pt",
+        <= 26 => "10pt",
+        _ => "8.5pt"
+    };
+
+    // Los números de pedido y OC van grandes, pero una OC larga se achica para que entre en su recuadro
+    static string TamanoNumero(string valor) => (valor?.Length ?? 0) switch
+    {
+        <= 9 => "19pt",
+        <= 13 => "14pt",
+        _ => "10pt"
+    };
+}

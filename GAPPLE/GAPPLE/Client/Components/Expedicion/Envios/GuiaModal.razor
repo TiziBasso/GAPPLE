@@ -1,0 +1,186 @@
+@* Guía de remisión (SCRUM-164 / 165): trae precargado lo que se cargó en las etiquetas (bultos, transporte y dirección),
+   sigue siendo editable, muestra la factura de Tango (valor declarado) con re-sincronización manual y se imprime en A4.
+   Cierra con un ResultadoEnvioModal (o null si se cancela). Dentro del modal no se abren diálogos de "Cargando": al
+   cerrarse completarían la tarea del modal. *@
+
+@inject ExpedicionEnviosService ExpedicionEnviosService
+@inject DialogService DialogService
+@inject IJSFunction JSFunction
+
+@* Paso actual *@
+<div style="font-size:0.75rem;color:var(--rz-text-secondary-color);margin-bottom:10px;">
+    @if (!vistaPrevia)
+    {
+        <span>Paso 1 de 2 · <strong style="color:var(--rz-text-title-color)">Datos de la guía</strong></span>
+    }
+    else
+    {
+        <span>Paso 2 de 2 · <strong style="color:var(--rz-text-title-color)">Vista previa</strong> de la guía en hoja A4</span>
+    }
+</div>
+
+<div style="max-height:62vh;overflow-y:auto;padding:2px 6px 2px 2px;">
+    @if (!vistaPrevia)
+    {
+        @if (MostrarSincronizado)
+        {
+            <div style="display:flex;align-items:center;gap:8px;font-size:0.8rem;color:var(--rz-success-darker);background:var(--rz-success-lighter);border-radius:8px;padding:6px 12px;margin-bottom:10px;">
+                <RadzenIcon Icon="sync" Style="font-size:1rem" />
+                <span><strong>Datos sincronizados</strong> desde las etiquetas: bultos, transporte y dirección. Podés modificarlos antes de imprimir.</span>
+            </div>
+        }
+
+        <DatosEnvioForm Envio="envio" Transportes="Transportes" Disabled="imprimiendo" MostrarPeso="true">
+            @* Factura de Tango: valor declarado de la guía *@
+            <div class="envio-seccion">
+                <div class="envio-seccion-titulo">
+                    <span><RadzenIcon Icon="request_quote" />Factura en Tango</span>
+                    <RadzenButton Text="Volver a consultar" Icon="sync" ButtonStyle="ButtonStyle.Base" Variant="Variant.Text" Size="ButtonSize.ExtraSmall"
+                                  Click="SincronizarFactura" IsBusy="sincronizando" Disabled="imprimiendo" Style="text-transform:none" />
+                </div>
+                @if (factura != null)
+                {
+                    <div class="envio-resumen" style="background:var(--rz-success-lighter);border-color:var(--rz-success-lighter);">
+                        <div class="envio-dato">
+                            <span class="envio-rotulo">Comprobante</span>
+                            <span class="envio-valor" style="font-family:monospace;">@factura.Comprobante</span>
+                        </div>
+                        <div class="envio-dato">
+                            <span class="envio-rotulo">Monto facturado (valor declarado)</span>
+                            <span class="envio-valor" style="color:var(--rz-success-darker);font-size:1.15rem;">@(factura.Importe is decimal importe ? Formato.Pesos(importe) : "-")</span>
+                        </div>
+                    </div>
+                }
+                else
+                {
+                    <div class="envio-vacio" style="text-align:left;">
+                        @(envio.EsFacturado
+                            ? "No se encontró la factura del pedido en Tango. Podés volver a consultarla con \"Volver a consultar\"."
+                            : "El pedido todavía no se pasó a Tango: la guía sale sin factura ni valor declarado.")
+                    </div>
+                }
+            </div>
+        </DatosEnvioForm>
+    }
+    else
+    {
+        <div style="background:var(--rz-base-200);border-radius:8px;padding:14px;overflow-x:auto;">
+            <div style="width:210mm;margin:0 auto;box-shadow:0 2px 10px rgba(0,0,0,.18);">
+                <GuiaRemision Envio="envio" Empresa="Empresa" Factura="factura" Transporte="@NombreTransporte" Fecha="fecha" />
+            </div>
+        </div>
+
+        @* Lo que se manda a la impresora: la guía en hoja A4 *@
+        <div id="@idImpresion" style="display:none;">
+            <style>
+                @@page { size: A4; margin: 0; }
+                html, body { margin: 0; padding: 0; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+            </style>
+            <GuiaRemision Envio="envio" Empresa="Empresa" Factura="factura" Transporte="@NombreTransporte" Fecha="fecha" />
+        </div>
+    }
+</div>
+
+@if (errores.Any())
+{
+    <RadzenAlert AlertStyle="AlertStyle.Danger" Variant="Variant.Flat" Shade="Shade.Lighter" AllowClose="false" Size="AlertSize.Small" class="rz-mt-3 rz-mb-0">
+        <ul class="rz-m-0" style="padding-left:18px;">
+            @foreach (var error in errores)
+            {
+                <li>@error</li>
+            }
+        </ul>
+    </RadzenAlert>
+}
+
+@* Acciones: volver / cancelar a la izquierda, avanzar a la derecha *@
+<RadzenStack Orientation="Orientation.Horizontal" JustifyContent="JustifyContent.SpaceBetween" AlignItems="AlignItems.Center" Gap="0.5rem"
+             Style="border-top:1px solid var(--rz-base-200);padding-top:12px;margin-top:14px;">
+    @if (!vistaPrevia)
+    {
+        <RadzenButton Text="Cancelar" ButtonStyle="ButtonStyle.Base" Variant="Variant.Text" Click="Cancelar" />
+        <RadzenButton Text="Vista previa" Icon="visibility" ButtonStyle="ButtonStyle.Success" Click="GenerarVistaPrevia" Disabled="sincronizando" />
+    }
+    else
+    {
+        <RadzenButton Text="Volver a editar" Icon="arrow_back" ButtonStyle="ButtonStyle.Base" Variant="Variant.Text" Click="@(() => vistaPrevia = false)" Disabled="imprimiendo" />
+        <RadzenButton Text="Imprimir guía" Icon="print" ButtonStyle="ButtonStyle.Success" Click="Imprimir" IsBusy="imprimiendo" />
+    }
+</RadzenStack>
+
+@code {
+    [Parameter, EditorRequired] public EnvioExpedicion Envio { get; set; }
+    [Parameter] public List<Transporte> Transportes { get; set; } = new();
+    [Parameter] public DatosEmpresa Empresa { get; set; }
+    /// <summary>Se abrió desde "Pasar a Guía" de las etiquetas.</summary>
+    [Parameter] public bool Sincronizado { get; set; }
+
+    EnvioExpedicion envio;
+    FacturaTango factura;
+    List<string> errores = new();
+    bool vistaPrevia, imprimiendo, sincronizando;
+    DateTime fecha = DateTime.Today;
+    string idImpresion;
+
+    string NombreTransporte => EnviosHelper.NombreTransporte(Transportes, envio.CodTransporte, envio.Transporte);
+
+    // El aviso va cuando la guía viene con lo cargado en las etiquetas (desde "Pasar a Guía" o desde la grilla)
+    bool MostrarSincronizado => Sincronizado || (Envio.DatosGuardados && Envio.DetalleBultos.Any());
+
+    protected override async Task OnInitializedAsync()
+    {
+        envio = Envio.Clonar();
+        if (!envio.DetalleBultos.Any())
+            envio.DetalleBultos.Add(new BultoExpedicion { TipoEmpaque = BultoExpedicion.TiposEmpaque[0], Cantidad = 1 });
+        idImpresion = $"impresion-guia-{Guid.NewGuid():N}";
+
+        // La factura se consulta al abrir la guía (si la orden ya vino con la factura, no se vuelve a pedir)
+        factura = envio.Factura;
+        if (factura == null && envio.EsFacturado)
+            await SincronizarFactura();
+    }
+
+    async Task SincronizarFactura()
+    {
+        sincronizando = true;
+        factura = await ExpedicionEnviosService.GetFactura(envio.Orden);
+        envio.Factura = factura;
+        sincronizando = false;
+    }
+
+    bool Validar()
+    {
+        errores = EnviosHelper.Validar(envio, requierePeso: true);
+        return !errores.Any();
+    }
+
+    void GenerarVistaPrevia()
+    {
+        if (!Validar())
+            return;
+        fecha = DateTime.Today;
+        vistaPrevia = true;
+    }
+
+    async Task Imprimir()
+    {
+        if (!Validar())
+            return;
+
+        // Primero se guarda (bultos, transporte, dirección y quién imprimió la guía): si falla, no se imprime nada
+        imprimiendo = true;
+        var response = await ExpedicionEnviosService.Guardar(envio, 'G');
+        if (!response.IsOk)
+        {
+            imprimiendo = false;
+            errores = EnviosHelper.Errores(response);
+            return;
+        }
+
+        await JSFunction.Imprimir(idImpresion);
+        imprimiendo = false;
+        DialogService.Close(new ResultadoEnvioModal((EnvioExpedicion)response.Data));
+    }
+
+    void Cancelar() => DialogService.Close(null);
+}
