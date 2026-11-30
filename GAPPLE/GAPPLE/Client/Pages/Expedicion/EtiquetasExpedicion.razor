@@ -1,0 +1,334 @@
+@page "/expedicion/etiquetas"
+@* Etiquetas y Expedición (SCRUM-161 / 163 / 164 / 165). Pedidos separados por fase:
+     1 - Preparados: despachados en Expedición y pendientes de pasar a Tango. Se rotulan (etiquetas 10 x 10 cm).
+     2 - Facturados: ya están en Tango. Se emite la guía de remisión con la factura y el monto de Tango.
+   El estado de impresión muestra las etiquetas en Preparados y la guía en Facturados. *@
+
+@using GAPPLE.Client.Components.Expedicion.Envios
+
+@inject SeguridadService SeguridadService
+@inject ExpedicionEnviosService ExpedicionEnviosService
+@inject OrdenesService OrdenesService
+@inject DialogService DialogService
+@inject RadzenDialogService RadzenDialogService
+
+@if (showPage)
+{
+    <RadzenText TextStyle="TextStyle.DisplayH4" TextAlign="TextAlign.Center" Text="Etiquetas y Expedición" class="rz-mb-3" />
+
+    <RadzenCard Variant="Variant.Outlined" Style="padding:0;overflow:hidden;">
+        @* Filtros *@
+        <RadzenStack Orientation="Orientation.Horizontal" AlignItems="AlignItems.End" Wrap="FlexWrap.Wrap" Gap="8px" Style="padding:10px 12px;">
+            <RadzenStack Gap="4px">
+                <RadzenLabel Text="Desde:" Component="desde" class="filtro-label" />
+                <RadzenDatePicker Name="desde" TValue="DateTime?" @bind-Value="desde" DateFormat="dd/MM/yyyy" Placeholder="dd/mm/aaaa" AllowClear="true" Style="width:9.5rem" />
+            </RadzenStack>
+            <RadzenStack Gap="4px">
+                <RadzenLabel Text="Hasta:" Component="hasta" class="filtro-label" />
+                <RadzenDatePicker Name="hasta" TValue="DateTime?" @bind-Value="hasta" DateFormat="dd/MM/yyyy" Placeholder="dd/mm/aaaa" AllowClear="true" Style="width:9.5rem" />
+            </RadzenStack>
+            <RadzenStack Gap="4px">
+                <RadzenLabel Text="N° Pedido:" Component="pedido" class="filtro-label" />
+                <input id="pedido" type="text" class="rz-textbox" style="width:8rem" placeholder="Ej: 00001024" autocomplete="off"
+                       @bind-value="orden" @bind-value:event="oninput" @onkeypress="EnterBuscar" />
+            </RadzenStack>
+            <RadzenStack Gap="4px">
+                <RadzenLabel Text="Cód. OC:" Component="oc" class="filtro-label" />
+                <input id="oc" type="text" class="rz-textbox" style="width:8rem" placeholder="Ej: OC-9921" autocomplete="off"
+                       @bind-value="ordenCompra" @bind-value:event="oninput" @onkeypress="EnterBuscar" />
+            </RadzenStack>
+            <RadzenStack Gap="4px">
+                <RadzenLabel Text="Cliente / Cód.:" Component="cliente" class="filtro-label" />
+                <input id="cliente" type="text" class="rz-textbox" style="width:11rem" placeholder="Nombre o código..." autocomplete="off"
+                       @bind-value="cliente" @bind-value:event="oninput" @onkeypress="EnterBuscar" />
+            </RadzenStack>
+            <RadzenStack Gap="4px">
+                <RadzenLabel Text="Fase / Estado:" Component="fase" class="filtro-label" />
+                <RadzenDropDown Name="fase" TValue="int" Data="fases" @bind-Value="fase" ValueProperty="Valor" TextProperty="Texto"
+                                Change="@(_ => CambiarFase())" Style="width:17rem" />
+            </RadzenStack>
+            <RadzenStack Orientation="Orientation.Horizontal" Gap="6px" Style="margin-left:auto">
+                <RadzenButton Text="Limpiar" ButtonStyle="ButtonStyle.Light" Variant="Variant.Outlined" Click="Limpiar" Disabled="buscando" />
+                <RadzenButton Icon="search" ButtonStyle="ButtonStyle.Info" Click="Buscar" IsBusy="buscando" title="Buscar" />
+            </RadzenStack>
+        </RadzenStack>
+
+        @* Pedidos *@
+        <RadzenDataGrid @ref="grid" TItem="EnvioExpedicion" Data="envios" IsLoading="buscando" AllowSorting="true" AllowPaging="true" PageSize="20"
+                        Density="Density.Compact" class="grilla-envios"
+                        ShowPagingSummary="true" PagingSummaryFormat="Página {0} de {1} ({2} registros)" AllowColumnResize="true"
+                        EmptyText="No hay pedidos con los filtros seleccionados" ShowEmptyMessage="true">
+            <Columns>
+                <RadzenDataGridColumn Property="@nameof(EnvioExpedicion.Orden)" Title="N° Pedido" Width="88px">
+                    <Template Context="e"><strong>@e.Orden</strong></Template>
+                </RadzenDataGridColumn>
+                <RadzenDataGridColumn Property="@nameof(EnvioExpedicion.OrdenCompra)" Title="Cód. OC" Width="95px" />
+                <RadzenDataGridColumn Property="@nameof(EnvioExpedicion.CodCliente)" Title="Cód. Cliente" Width="88px">
+                    <Template Context="e"><span style="font-family:monospace;font-weight:600">@e.CodCliente</span></Template>
+                </RadzenDataGridColumn>
+                <RadzenDataGridColumn Property="@nameof(EnvioExpedicion.RazonSocial)" Title="Cliente" MinWidth="140px">
+                    <Template Context="e"><strong title="@e.RazonSocial">@e.RazonSocial</strong></Template>
+                </RadzenDataGridColumn>
+                <RadzenDataGridColumn Property="@nameof(EnvioExpedicion.Transporte)" Title="Transporte" Width="115px" />
+                <RadzenDataGridColumn Title="Factura / Monto Tango" Width="215px" Sortable="false" Visible="@(faseBuscada == EnvioExpedicion.FaseFacturados)">
+                    <Template Context="e">
+                        @if (e.Factura != null)
+                        {
+                            <strong style="color:var(--rz-success-darker)">@(e.Factura.Importe is decimal importe ? Formato.Pesos(importe) : "-")</strong>
+                            <span style="font-family:monospace;font-size:0.7rem;color:var(--rz-text-secondary-color);margin-left:4px">@e.Factura.Comprobante</span>
+                        }
+                        else
+                        {
+                            <span style="color:var(--rz-text-tertiary-color)">Sin factura en Tango</span>
+                        }
+                    </Template>
+                </RadzenDataGridColumn>
+                <RadzenDataGridColumn Property="@nameof(EnvioExpedicion.Fase)" Title="Fase" Width="85px">
+                    <Template Context="e">
+                        @if (e.EsFacturado)
+                        {
+                            <RadzenBadge BadgeStyle="BadgeStyle.Success" Variant="Variant.Flat" Shade="Shade.Lighter" Text="Facturado" />
+                        }
+                        else
+                        {
+                            <RadzenBadge BadgeStyle="BadgeStyle.Info" Variant="Variant.Flat" Shade="Shade.Lighter" Text="Preparado" />
+                        }
+                    </Template>
+                </RadzenDataGridColumn>
+                <RadzenDataGridColumn Title="Estado Impresión" Width="225px" Sortable="false">
+                    <Template Context="e">
+                        @{
+                            // Preparados: etiquetas. Facturados: guía.
+                            bool impresa = e.EsFacturado ? e.GuiaImpresa : e.EtiquetasImpresas;
+                            int? bultos = e.EsFacturado ? e.GuiaBultos : e.EtiquetasBultos;
+                            string usuario = e.EsFacturado ? e.GuiaUsuario : e.EtiquetasUsuario;
+                            DateTime? fechaImpresion = e.EsFacturado ? e.GuiaFecha : e.EtiquetasFecha;
+                        }
+                        @* Todo en un renglón para que la fila no crezca *@
+                        @if (impresa)
+                        {
+                            <RadzenBadge BadgeStyle="BadgeStyle.Success" Variant="Variant.Flat" Shade="Shade.Lighter">
+                                <RadzenIcon Icon="check_circle" /> Impresa (@bultos @(bultos == 1 ? "bulto" : "bultos"))
+                            </RadzenBadge>
+                            <span style="font-size:0.7rem;color:var(--rz-text-secondary-color);margin-left:4px"
+                                  title="@($"{usuario} · {fechaImpresion:dd/MM/yyyy HH:mm}")">@usuario?.ToUpperInvariant() · @EnviosHelper.Hora(fechaImpresion)</span>
+                        }
+                        else
+                        {
+                            <RadzenBadge BadgeStyle="BadgeStyle.Warning" Variant="Variant.Flat" Shade="Shade.Lighter">
+                                <RadzenIcon Icon="schedule" /> Pendiente
+                            </RadzenBadge>
+                        }
+                    </Template>
+                </RadzenDataGridColumn>
+                <RadzenDataGridColumn Title="Acciones" Width="185px" Sortable="false" TextAlign="TextAlign.Right">
+                    <Template Context="e">
+                        <RadzenStack Orientation="Orientation.Horizontal" JustifyContent="JustifyContent.End" Gap="4px">
+                            @if (!e.EsFacturado)
+                            {
+                                @if (!e.EtiquetasImpresas)
+                                {
+                                    <RadzenButton Text="Etiqueta" Icon="print" ButtonStyle="ButtonStyle.Primary" Size="ButtonSize.ExtraSmall" Click="@(() => AbrirEtiquetas(e))" />
+                                }
+                                else
+                                {
+                                    <RadzenButton Text="Reimprimir" Icon="autorenew" ButtonStyle="ButtonStyle.Dark" Size="ButtonSize.ExtraSmall" Click="@(() => AbrirEtiquetas(e))" />
+                                }
+                                @if (e.Bultos > 0)
+                                {
+                                    <RadzenButton Text="A Guía" Icon="arrow_circle_right" ButtonStyle="ButtonStyle.Success" Size="ButtonSize.ExtraSmall"
+                                                  Click="@(() => AbrirGuia(e.Orden, sincronizado: true))" title="Guía de remisión con los bultos ya cargados" />
+                                }
+                            }
+                            else
+                            {
+                                <RadzenButton Text="@(e.GuiaImpresa ? "Reimprimir Guía" : "Guía")" Icon="description" ButtonStyle="ButtonStyle.Success" Size="ButtonSize.ExtraSmall"
+                                              Click="@(() => AbrirGuia(e.Orden, sincronizado: false))" />
+                            }
+                        </RadzenStack>
+                    </Template>
+                </RadzenDataGridColumn>
+            </Columns>
+        </RadzenDataGrid>
+    </RadzenCard>
+}
+else
+{
+    <Loader />
+}
+
+<style>
+    .filtro-label { font-size: 0.78rem; color: var(--rz-text-secondary-color); }
+
+    /* Grilla compacta: letra un poco más chica y badges y botones bajos para que cada pedido ocupe un solo renglón */
+    .grilla-envios .rz-cell-data { font-size: 0.8rem; }
+    .grilla-envios .rz-badge { font-size: 0.66rem; padding: 0.1rem 0.4rem; line-height: 1.1rem; vertical-align: middle; }
+    .grilla-envios .rz-badge .rzi { font-size: 0.8rem; vertical-align: -2px; }
+    .grilla-envios .rz-button-xs { padding: 0.125rem 0.5rem; }
+
+    /* Encabezado de color de los modales de etiquetas (azul) y guía (verde) */
+    .envio-modal .rz-dialog-titlebar { background: var(--rz-primary); }
+    .envio-modal.envio-modal-guia .rz-dialog-titlebar { background: var(--rz-success); }
+    .envio-modal .rz-dialog-title,
+    .envio-modal .rz-dialog-titlebar .rzi,
+    .envio-modal .rz-dialog-titlebar-close { color: #fff; }
+</style>
+
+@code {
+    record OpcionFase(int Valor, string Texto);
+
+    readonly List<OpcionFase> fases = new()
+    {
+        new(EnvioExpedicion.FasePreparados, "1 - Preparados (Pendiente a Tango)"),
+        new(EnvioExpedicion.FaseFacturados, "2 - Facturados (Pasados a Tango)")
+    };
+
+    // Los facturados se acumulan para siempre: al pasar a esa fase se proponen los últimos 30 días (se puede borrar)
+    const int DiasFacturadosPorDefecto = 30;
+
+    bool showPage, buscando;
+    RadzenDataGrid<EnvioExpedicion> grid;
+    List<EnvioExpedicion> envios = new();
+    List<Transporte> transportes = new();
+    DatosEmpresa empresa = new();
+
+    // Filtros
+    DateTime? desde, hasta;
+    string orden, ordenCompra, cliente;
+    int fase = EnvioExpedicion.FasePreparados;
+    // Fase de la última búsqueda: define las columnas de la grilla
+    int faseBuscada = EnvioExpedicion.FasePreparados;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await SeguridadService.ValidatePageAccess();
+
+        var transportesTask = OrdenesService.GetTransportes().AsTask();
+        var empresaTask = ExpedicionEnviosService.GetEmpresa().AsTask();
+        await Task.WhenAll(transportesTask, empresaTask);
+        transportes = (transportesTask.Result ?? new()).OrderBy(x => x.Descripcion).ToList();
+        // Los códigos de Tango pueden venir con espacios al final: sin recortarlos el desplegable no marca el transporte del pedido
+        foreach (var t in transportes)
+            t.CodigoTango = t.CodigoTango?.Trim();
+        empresa = empresaTask.Result;
+
+        showPage = true;
+        await Buscar();
+    }
+
+    async Task Buscar()
+    {
+        buscando = true;
+        StateHasChanged();
+
+        var resultado = await ExpedicionEnviosService.GetEnvios(fase, desde, hasta, orden, ordenCompra, cliente);
+        buscando = false;
+
+        if (resultado == null)
+        {
+            RadzenDialogService.NotifyInternalServerError();
+            return;
+        }
+
+        envios = resultado;
+        faseBuscada = fase;
+        if (grid != null)
+            await grid.FirstPage(true);
+    }
+
+    async Task EnterBuscar(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter")
+            await Buscar();
+    }
+
+    async Task CambiarFase()
+    {
+        if (fase == EnvioExpedicion.FaseFacturados && desde == null)
+            desde = DateTime.Today.AddDays(-DiasFacturadosPorDefecto);
+        await Buscar();
+    }
+
+    async Task Limpiar()
+    {
+        desde = hasta = null;
+        orden = ordenCompra = cliente = null;
+        if (fase == EnvioExpedicion.FaseFacturados)
+            desde = DateTime.Today.AddDays(-DiasFacturadosPorDefecto);
+        await Buscar();
+    }
+
+    /// <summary>Trae la orden con sus bultos. null si ya no está en la pantalla (se avisa y se refresca).</summary>
+    async Task<EnvioExpedicion> CargarEnvio(string numeroOrden)
+    {
+        RadzenDialogService.OpenBusy("Cargando...");
+        var response = await ExpedicionEnviosService.GetEnvio(numeroOrden);
+        RadzenDialogService.CloseDialog();
+
+        if (response.IsOk)
+            return (EnvioExpedicion)response.Data;
+
+        await RadzenDialogService.ShowAlertAsync(response.Message ?? "No se pudo obtener el pedido. Intente nuevamente.", MensajesHelper.Title);
+        await Buscar();
+        return null;
+    }
+
+    async Task AbrirEtiquetas(EnvioExpedicion fila)
+    {
+        var envio = await CargarEnvio(fila.Orden);
+        if (envio == null)
+            return;
+
+        var resultado = await DialogService.OpenAsync<EtiquetasModal>("Generar Etiquetas de Envío (10x10 cm)",
+            new() { ["Envio"] = envio, ["Transportes"] = transportes, ["Empresa"] = empresa },
+            OpcionesModal("660px", "envio-modal", "print"));
+
+        if (resultado is ResultadoEnvioModal r)
+        {
+            await ActualizarFila(r.Envio);
+            if (r.PasarAGuia)
+                await MostrarGuia(r.Envio, sincronizado: true);
+        }
+    }
+
+    async Task AbrirGuia(string numeroOrden, bool sincronizado)
+    {
+        var envio = await CargarEnvio(numeroOrden);
+        if (envio != null)
+            await MostrarGuia(envio, sincronizado);
+    }
+
+    async Task MostrarGuia(EnvioExpedicion envio, bool sincronizado)
+    {
+        var resultado = await DialogService.OpenAsync<GuiaModal>("Generar Guía de Pedido",
+            new() { ["Envio"] = envio, ["Transportes"] = transportes, ["Empresa"] = empresa, ["Sincronizado"] = sincronizado },
+            OpcionesModal("880px", "envio-modal envio-modal-guia", "description"));
+
+        if (resultado is ResultadoEnvioModal r)
+            await ActualizarFila(r.Envio);
+    }
+
+    /// <summary>Reemplaza la fila con lo que quedó guardado (estado de impresión, transporte, bultos).</summary>
+    async Task ActualizarFila(EnvioExpedicion actualizado)
+    {
+        int i = envios.FindIndex(x => x.Orden == actualizado.Orden);
+        if (i < 0)
+            return;
+
+        actualizado.Factura ??= envios[i].Factura;
+        envios[i] = actualizado;
+        if (grid != null)
+            await grid.Reload();
+    }
+
+    static DialogOptions OpcionesModal(string ancho, string css, string icono) => new()
+    {
+        Width = ancho,
+        Style = "max-width:96vw",
+        CssClass = css,
+        Icon = icono,
+        CloseDialogOnEsc = false,
+        CloseDialogOnOverlayClick = false,
+        AutoFocusFirstElement = false
+    };
+}

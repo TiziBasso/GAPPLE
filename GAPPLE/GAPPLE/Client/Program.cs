@@ -55,4 +55,5 @@ static void Services(IServiceCollection services)
     services.AddScoped<ReclamosService>();
     services.AddScoped<BackupService>();
     services.AddScoped<StockService>();
+    services.AddScoped<ExpedicionEnviosService>();
 }
