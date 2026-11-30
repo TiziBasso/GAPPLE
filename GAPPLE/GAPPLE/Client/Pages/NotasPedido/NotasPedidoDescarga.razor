@@ -1,0 +1,67 @@
+@page "/notas-pedido"
+@* Notas de pedido para los vendedores: las mismas para todos los clientes, se descargan sin restricción. *@
+
+@inject SeguridadService SeguridadService
+@inject NotasPedidoService NotasPedidoService
+@inject RadzenDialogService RadzenDialogService
+@inject IJSFunction JSFunction
+
+@if (showForm)
+{
+    <RadzenText Text="Notas de pedido" TextStyle="TextStyle.DisplayH4" TextAlign="TextAlign.Center" />
+    <RadzenText TextStyle="TextStyle.Caption" TextAlign="TextAlign.Center" class="rz-mb-2" Style="display:block">
+        Descargá el PDF y mandáselo a tu cliente para que complete las cantidades.
+    </RadzenText>
+
+    <RadzenDataGrid Data="notas" AllowFiltering="true" AllowSorting="true" Density="Density.Compact"
+                    FilterCaseSensitivity="FilterCaseSensitivity.CaseInsensitive" FilterMode="FilterMode.Simple"
+                    EmptyText="Todavía no hay notas de pedido" ShowEmptyMessage="true" Style="height: 75vh;">
+        <Columns>
+            <RadzenDataGridColumn Property="@nameof(NotaPedido.Nombre)" Title="Nota de pedido">
+                <Template Context="n">
+                    <RadzenIcon Icon="picture_as_pdf" Style="font-size:1.05rem;vertical-align:-3px;color:var(--rz-danger)" /> @n.Nombre
+                </Template>
+            </RadzenDataGridColumn>
+            <RadzenDataGridColumn Property="@nameof(NotaPedido.FechaActualizacion)" Title="Actualizada" Width="130px" Filterable="false">
+                <Template Context="n">@n.FechaActualizacion?.ToString("dd/MM/yyyy")</Template>
+            </RadzenDataGridColumn>
+            <RadzenDataGridColumn Property="@nameof(NotaPedido.TamanoBytes)" Title="Tamaño" Width="90px" TextAlign="TextAlign.Right" Filterable="false">
+                <Template Context="n">@n.Tamano</Template>
+            </RadzenDataGridColumn>
+            <RadzenDataGridColumn Width="120px" Filterable="false" Sortable="false" TextAlign="TextAlign.Center">
+                <Template Context="n">
+                    <RadzenButton Text="Descargar" Icon="download" ButtonStyle="ButtonStyle.Success" Variant="Variant.Flat" Size="ButtonSize.ExtraSmall"
+                                  Click="@(() => Descargar(n))" />
+                </Template>
+            </RadzenDataGridColumn>
+        </Columns>
+    </RadzenDataGrid>
+}
+else
+{
+    <Loader />
+}
+
+@code {
+    bool showForm;
+    List<NotaPedido> notas = new();
+
+    protected override async Task OnInitializedAsync()
+    {
+        await SeguridadService.ValidatePageAccess();
+        notas = await NotasPedidoService.GetNotas() ?? new();
+        showForm = true;
+    }
+
+    async Task Descargar(NotaPedido nota)
+    {
+        RadzenDialogService.OpenBusy("Descargando...");
+        var response = await NotasPedidoService.GetArchivo(nota.IdNotaPedido);
+        RadzenDialogService.CloseDialog();
+
+        if (response.IsOk)
+            await JSFunction.DownloadFile(response.DataBytes, response.Message ?? $"{nota.Nombre}.pdf");
+        else
+            await RadzenDialogService.ShowAlertAsync("No se pudo descargar la nota de pedido. Puede que la hayan eliminado: actualizá la pantalla.", MensajesHelper.Title);
+    }
+}

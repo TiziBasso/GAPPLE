@@ -1,4 +1,5 @@
 @page "/clientes"
+@* El vendedor ve solo los clientes que tiene asignados en "Asignación de vendedores por cliente"; el administrador, todos. *@
 
 @using GAPPLE.Client.Components.Cliente
 
@@ -56,7 +57,7 @@ else
         await SeguridadService.ValidatePageAccess();
         var permisos = await SeguridadService.GetPermisos(GAPPLE.Shared.Helpers.Permisos.Menu.Clientes);
         permisoDescargarListaPrecios = permisos.Contains(GAPPLE.Shared.Helpers.Permisos.DescargarListaPrecios);
-        clientes = await ClientesService.GetClientes();
+        clientes = await ClientesService.GetCartera() ?? new();
         showForm = true;
     }
 
@@ -79,7 +80,7 @@ else
         isBusy = true;
         await DialogService.OpenAsync<ClienteAdd>($"Agregar cliente ", null, new() { Width = "60vw", Height = "50vh" });
         opcion = true;
-        clientes = await ClientesService.GetClientes();
+        clientes = await ClientesService.GetCartera() ?? new();
         await grilla.Reload();
         isBusy = false;
     }
@@ -89,7 +90,7 @@ else
         isBusy = true;
         await DialogService.OpenAsync<ClienteAdd>($"Modificar a cliente especial", new() { { "Cliente", cliente } }, new() { Width = "40vw", Height = "46vh" });
         opcion = true;
-        clientes = await ClientesService.GetClientes();
+        clientes = await ClientesService.GetCartera() ?? new();
         await grilla.Reload();
         isBusy = false;
     }
@@ -104,7 +105,7 @@ else
     public async Task OnChange(bool? opcion)
     {
         isBusy = true;
-        clientes = await ClientesService.GetClientes();
+        clientes = await ClientesService.GetCartera() ?? new();
         await grilla.Reload();
         isBusy = false;
     }

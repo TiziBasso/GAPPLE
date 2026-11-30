@@ -1,0 +1,171 @@
+@* Sube o actualiza una nota de pedido en PDF (la que los vendedores mandan a sus clientes).
+   Si ya existe una nota con el mismo nombre (o se eligió "Actualizar") se reemplaza su PDF.
+   Va dentro de la página, como la subida de listas. *@
+
+@using Microsoft.AspNetCore.Components.Forms
+
+@inject NotasPedidoService NotasPedidoService
+@inject RadzenDialogService RadzenDialogService
+
+<RadzenCard class="rz-mb-3">
+    <RadzenText TextStyle="TextStyle.H6" class="rz-mb-1">
+        @(NotaDestino == null ? "Subir nota de pedido" : $"Actualizar «{NotaDestino.Nombre}»")
+    </RadzenText>
+    <RadzenText TextStyle="TextStyle.Caption" class="rz-mb-3" Style="display:block">
+        PDF que los vendedores mandan a sus clientes para que completen el pedido. Es la misma para todos los clientes: la
+        descargan todos los vendedores en «Notas de pedido».
+    </RadzenText>
+
+    <RadzenStack Orientation="Orientation.Horizontal" AlignItems="AlignItems.Center" Wrap="FlexWrap.Wrap" Gap="12px">
+        <label class="rz-button rz-button-md rz-variant-filled rz-secondary rz-shade-default" style="cursor:pointer;margin:0;">
+            <span class="rz-button-box">
+                <i class="rzi" style="margin-right:6px">upload_file</i>
+                <span class="rz-button-text">Seleccionar PDF</span>
+            </span>
+            <InputFile OnChange="ArchivoSeleccionado" accept=".pdf,application/pdf" style="display:none" disabled="@guardando" />
+        </label>
+        @if (archivo != null)
+        {
+            <span style="font-size:0.9rem;">
+                <RadzenIcon Icon="picture_as_pdf" Style="vertical-align:middle;color:var(--rz-danger)" />
+                <strong>@nombreArchivo</strong> <span style="color:var(--rz-text-tertiary-color)">(@Tamano)</span>
+            </span>
+        }
+        else
+        {
+            <span style="font-size:0.85rem;color:var(--rz-text-tertiary-color)">Ningún archivo seleccionado (máximo @(NotaPedido.MaxBytesArchivo / 1024 / 1024) MB)</span>
+        }
+    </RadzenStack>
+
+    <RadzenRow class="rz-mt-3">
+        <RadzenColumn Size="12" SizeMD="7">
+            <RadzenLabel Text="Nombre de la nota de pedido" Component="nombreNota" Style="display:block;font-weight:600;margin-bottom:4px" />
+            <RadzenTextBox Name="nombreNota" @bind-Value="nombre" MaxLength="150" Placeholder="Ej: Inecto + Reef Lista 174" Disabled="guardando" Style="width:100%" />
+        </RadzenColumn>
+    </RadzenRow>
+
+    @if (archivo != null && !string.IsNullOrWhiteSpace(nombre))
+    {
+        @if (Destino != null)
+        {
+            <RadzenAlert AlertStyle="AlertStyle.Warning" Variant="Variant.Flat" Shade="Shade.Lighter" AllowClose="false" Size="AlertSize.Small" class="rz-mt-3 rz-mb-0">
+                Se va a reemplazar el PDF de «@Destino.Nombre»: los vendedores van a descargar el nuevo.
+            </RadzenAlert>
+        }
+        else
+        {
+            <RadzenAlert AlertStyle="AlertStyle.Info" Variant="Variant.Flat" Shade="Shade.Lighter" AllowClose="false" Size="AlertSize.Small" class="rz-mt-3 rz-mb-0">
+                Se va a crear una nota de pedido nueva.
+            </RadzenAlert>
+        }
+    }
+
+    @if (errores.Any())
+    {
+        <RadzenAlert AlertStyle="AlertStyle.Danger" Variant="Variant.Flat" Shade="Shade.Lighter" AllowClose="false" Size="AlertSize.Small" class="rz-mt-3 rz-mb-0">
+            <ul class="rz-m-0" style="padding-left:18px;">
+                @foreach (var error in errores)
+                {
+                    <li>@error</li>
+                }
+            </ul>
+        </RadzenAlert>
+    }
+
+    <RadzenStack Orientation="Orientation.Horizontal" JustifyContent="JustifyContent.End" Gap="0.5rem" class="rz-mt-3">
+        <RadzenButton Icon="cancel" ButtonStyle="ButtonStyle.Danger" Text="Cancelar" Click="Cancelar" Disabled="guardando" />
+        <RadzenButton Icon="save" ButtonStyle="ButtonStyle.Success" Text="Guardar" Click="Guardar" IsBusy="guardando"
+                      Disabled="@(archivo == null || string.IsNullOrWhiteSpace(nombre))" />
+    </RadzenStack>
+</RadzenCard>
+
+@code {
+    /// <summary>Notas ya cargadas: si el nombre coincide con una, se reemplaza su PDF.</summary>
+    [Parameter] public List<NotaPedido> Notas { get; set; } = new();
+    /// <summary>Nota a actualizar cuando se eligió "Actualizar" sobre una nota existente.</summary>
+    [Parameter] public NotaPedido NotaDestino { get; set; }
+    [Parameter] public EventCallback OnGuardado { get; set; }
+    [Parameter] public EventCallback OnCancelar { get; set; }
+
+    string nombreArchivo, nombre;
+    byte[] archivo;
+    List<string> errores = new();
+    bool guardando;
+
+    NotaPedido Destino => NotaDestino
+        ?? Notas?.FirstOrDefault(x => string.Equals(x.Nombre?.Trim(), nombre?.Trim(), StringComparison.OrdinalIgnoreCase));
+
+    string Tamano => new NotaPedido { TamanoBytes = archivo?.LongLength ?? 0 }.Tamano;
+
+    protected override void OnInitialized() => nombre = NotaDestino?.Nombre;
+
+    async Task ArchivoSeleccionado(InputFileChangeEventArgs e)
+    {
+        errores = new();
+        archivo = null;
+        nombreArchivo = null;
+
+        if (e.File.Size > NotaPedido.MaxBytesArchivo)
+        {
+            errores.Add($"El PDF no puede superar los {NotaPedido.MaxBytesArchivo / 1024 / 1024} MB.");
+            return;
+        }
+
+        using var stream = e.File.OpenReadStream(maxAllowedSize: NotaPedido.MaxBytesArchivo);
+        using var ms = new MemoryStream();
+        await stream.CopyToAsync(ms);
+        var bytes = ms.ToArray();
+
+        // Los PDF empiezan con "%PDF-" (el server lo vuelve a validar)
+        if (bytes.Length < 5 || bytes[0] != '%' || bytes[1] != 'P' || bytes[2] != 'D' || bytes[3] != 'F' || bytes[4] != '-')
+        {
+            errores.Add("El archivo seleccionado no es un PDF.");
+            return;
+        }
+
+        archivo = bytes;
+        nombreArchivo = e.File.Name;
+        // Nombre sugerido: el del archivo sin la extensión (si se está actualizando una nota, se mantiene el suyo)
+        if (NotaDestino == null && string.IsNullOrWhiteSpace(nombre))
+            nombre = Path.GetFileNameWithoutExtension(e.File.Name).Replace('_', ' ').Trim();
+    }
+
+    async Task Guardar()
+    {
+        if (archivo == null || string.IsNullOrWhiteSpace(nombre))
+            return;
+
+        var destino = Destino;
+        if (destino != null && NotaDestino == null)
+        {
+            var confirma = await RadzenDialogService.Confirm(
+                $"Ya existe la nota de pedido «{destino.Nombre}». ¿Reemplazar su PDF por el nuevo?",
+                "Actualizar nota de pedido", RadzenDialogService.ConfirmOptions("Reemplazar", "Cancelar"));
+            if (confirma != true)
+                return;
+        }
+
+        guardando = true;
+        errores = new();
+        var response = await NotasPedidoService.Guardar(new NotaPedidoArchivoRequest
+        {
+            IdNotaPedido = destino?.IdNotaPedido,
+            Nombre = nombre.Trim(),
+            NombreArchivo = nombreArchivo,
+            Archivo = archivo
+        });
+        guardando = false;
+
+        if (response.IsOk)
+        {
+            RadzenDialogService.NotifySuccess();
+            await OnGuardado.InvokeAsync();
+        }
+        else if (response.IsBadRequest && response.Errors != null)
+            errores = response.Errors.SelectMany(x => x.Value).ToList();
+        else
+            RadzenDialogService.NotifyInternalServerError();
+    }
+
+    async Task Cancelar() => await OnCancelar.InvokeAsync();
+}

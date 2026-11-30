@@ -1,0 +1,174 @@
+@page "/clientes/listas-precio"
+@* Carga de listas de precios desde Excel (administradores). Cada lista se vincula a una lista de precios de Tango: los clientes
+   que tienen esa lista en Tango la ven en "Mis listas" (un cliente tiene una sola lista de precios). No se asigna a mano. *@
+
+@using GAPPLE.Client.Components.ListasPrecio
+
+@inject SeguridadService SeguridadService
+@inject ListasPrecioService ListasPrecioService
+@inject OrdenesService OrdenesService
+@inject RadzenDialogService RadzenDialogService
+@inject IJSFunction JSFunction
+
+@if (showForm)
+{
+    <RadzenText Text="Listas de precios" TextStyle="TextStyle.DisplayH4" TextAlign="TextAlign.Center" />
+
+    @if (subiendo)
+    {
+        <SubirListaPrecio Listas="listas" ListasTango="listasTango" ListaDestino="listaDestino" OnGuardado="ListaGuardada" OnCancelar="CerrarSubida" />
+    }
+    else
+    {
+        <RadzenText TextStyle="TextStyle.Caption" class="rz-mb-2" Style="display:block">
+            Cada lista se vincula a una lista de precios de Tango: la ven los vendedores de los clientes que tienen esa lista en Tango.
+        </RadzenText>
+        <RadzenDataGrid @ref="gridListas" Data="listas" AllowFiltering="true" AllowSorting="true" Density="Density.Compact"
+                        FilterCaseSensitivity="FilterCaseSensitivity.CaseInsensitive" FilterMode="FilterMode.Simple"
+                        EmptyText="Todavía no hay listas cargadas" ShowEmptyMessage="true" Style="height: 72vh;">
+            <HeaderTemplate>
+                <RadzenButton Icon="upload_file" Text="Subir lista desde Excel" ButtonStyle="ButtonStyle.Secondary" Click="@(() => AbrirSubida(null))" />
+            </HeaderTemplate>
+            <Columns>
+                <RadzenDataGridColumn Property="@nameof(ListaPrecioImportada.Nombre)" Title="Lista" />
+                <RadzenDataGridColumn Property="@nameof(ListaPrecioImportada.VigenciaDesde)" Title="Vigente desde" Width="120px" Filterable="false">
+                    <Template Context="l">@l.VigenciaDesde?.ToString("dd/MM/yyyy")</Template>
+                </RadzenDataGridColumn>
+                <RadzenDataGridColumn Property="@nameof(ListaPrecioImportada.CodListaTango)" Title="Lista de Tango" Width="240px" Filterable="false">
+                    <Template Context="l">
+                        @if (l.CodListaTango != null)
+                        {
+                            <span>@l.CodListaTango · @l.DescripcionListaTango</span>
+                        }
+                        else
+                        {
+                            <RadzenBadge BadgeStyle="BadgeStyle.Warning" Text="Sin vincular: no la ve nadie" />
+                        }
+                    </Template>
+                </RadzenDataGridColumn>
+                <RadzenDataGridColumn Property="@nameof(ListaPrecioImportada.CantidadArticulos)" Title="Artículos" TextAlign="TextAlign.Right" Width="95px" Filterable="false" />
+                <RadzenDataGridColumn Property="@nameof(ListaPrecioImportada.CantidadClientes)" Title="Clientes" TextAlign="TextAlign.Right" Width="90px" Filterable="false" />
+                <RadzenDataGridColumn Property="@nameof(ListaPrecioImportada.NombreArchivo)" Title="Archivo" />
+                <RadzenDataGridColumn Property="@nameof(ListaPrecioImportada.FechaActualizacion)" Title="Última actualización" Width="200px" Filterable="false">
+                    <Template Context="l">@l.FechaActualizacion?.ToString("dd/MM/yyyy HH:mm") @l.UsuarioActualizacion</Template>
+                </RadzenDataGridColumn>
+                <RadzenDataGridColumn Width="175px" Filterable="false" Sortable="false" TextAlign="TextAlign.Center">
+                    <Template Context="l">
+                        <RadzenButton Icon="link" ButtonStyle="ButtonStyle.Secondary" Variant="Variant.Flat" Size="ButtonSize.ExtraSmall"
+                                      title="Vincular con una lista de Tango" Click="@(() => VincularTango(l))" />
+                        <RadzenButton Icon="visibility" ButtonStyle="ButtonStyle.Info" Variant="Variant.Flat" Size="ButtonSize.ExtraSmall"
+                                      title="Ver precios" Click="@(() => VerPrecios(l))" />
+                        <RadzenButton Icon="upload" ButtonStyle="ButtonStyle.Warning" Variant="Variant.Flat" Size="ButtonSize.ExtraSmall"
+                                      title="Actualizar precios con un Excel nuevo" Click="@(() => AbrirSubida(l))" />
+                        <RadzenButton Icon="download" ButtonStyle="ButtonStyle.Success" Variant="Variant.Flat" Size="ButtonSize.ExtraSmall"
+                                      title="Descargar el Excel original" Click="@(() => Descargar(l))" />
+                        <RadzenButton Icon="delete" ButtonStyle="ButtonStyle.Danger" Variant="Variant.Flat" Size="ButtonSize.ExtraSmall"
+                                      title="Eliminar lista" Click="@(() => Eliminar(l))" />
+                    </Template>
+                </RadzenDataGridColumn>
+            </Columns>
+        </RadzenDataGrid>
+    }
+}
+else
+{
+    <Loader />
+}
+
+@code {
+    bool showForm;
+    List<ListaPrecioImportada> listas = new();
+    List<ListaDePrecios> listasTango = new();
+
+    RadzenDataGrid<ListaPrecioImportada> gridListas;
+    bool subiendo;
+    ListaPrecioImportada listaDestino;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await SeguridadService.ValidatePageAccess();
+        listas = await ListasPrecioService.GetListas();
+        listasTango = await OrdenesService.GetListasDePrecio() ?? new();
+        showForm = true;
+    }
+
+    void AbrirSubida(ListaPrecioImportada destino)
+    {
+        listaDestino = destino;
+        subiendo = true;
+    }
+
+    void CerrarSubida()
+    {
+        subiendo = false;
+        listaDestino = null;
+    }
+
+    async Task ListaGuardada(int idListaPrecio)
+    {
+        CerrarSubida();
+        await RecargarListas();
+    }
+
+    async Task RecargarListas()
+    {
+        listas = await ListasPrecioService.GetListas();
+        if (gridListas != null)
+            await gridListas.Reload();
+    }
+
+    async Task VerPrecios(ListaPrecioImportada lista)
+    {
+        string titulo = lista.VigenciaDesde is DateTime desde ? $"{lista.Nombre} · vigente desde {desde:dd/MM/yyyy}" : lista.Nombre;
+        await RadzenDialogService.OpenAsync(lista.Nombre,
+            ds => @<ListaPrecioDetalle IdListaPrecio="lista.IdListaPrecio" Titulo="@titulo" Height="62vh" />,
+            new DialogOptions { Width = "92vw", Height = "84vh", Resizable = true });
+    }
+
+    async Task VincularTango(ListaPrecioImportada lista)
+    {
+        var guardo = await RadzenDialogService.OpenAsync($"Lista de Tango de «{lista.Nombre}»",
+            ds => @<VincularListaTango Lista="lista" Listas="listas" ListasTango="listasTango" />,
+            new DialogOptions { Width = "560px" });
+
+        if (guardo is true)
+        {
+            RadzenDialogService.NotifySuccess();
+            await RecargarListas();
+        }
+    }
+
+    async Task Descargar(ListaPrecioImportada lista)
+    {
+        RadzenDialogService.OpenBusy("Descargando...");
+        var response = await ListasPrecioService.GetArchivo(lista.IdListaPrecio);
+        RadzenDialogService.CloseDialog();
+
+        if (response.IsOk)
+            await JSFunction.DownloadFile(response.DataBytes, response.Message ?? $"{lista.Nombre}.xlsx");
+        else
+            RadzenDialogService.NotifyInternalServerError();
+    }
+
+    async Task Eliminar(ListaPrecioImportada lista)
+    {
+        string mensaje = lista.CantidadClientes > 0
+            ? $"La lista «{lista.Nombre}» la tienen {lista.CantidadClientes} clientes por su lista de Tango: los vendedores dejarán de verla. ¿Eliminarla?"
+            : $"¿Eliminar la lista «{lista.Nombre}»?";
+        if (await RadzenDialogService.Confirm(mensaje, "Eliminar lista de precios", RadzenDialogService.ConfirmOptions("Eliminar", "Cancelar")) != true)
+            return;
+
+        RadzenDialogService.OpenBusyWithLoader("Eliminando...");
+        bool ok = await ListasPrecioService.Eliminar(lista.IdListaPrecio);
+        RadzenDialogService.CloseDialog();
+
+        if (!ok)
+        {
+            RadzenDialogService.NotifyInternalServerError();
+            return;
+        }
+
+        RadzenDialogService.NotifyDelete(lista.Nombre);
+        await RecargarListas();
+    }
+}

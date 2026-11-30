@@ -1,0 +1,121 @@
+@page "/listas-precio/mis-listas"
+@* Mis listas: una fila por cliente de la cartera del vendedor (los que tiene asignados en "Vendedores por cliente"; el
+   administrador ve todos). Cada cliente tiene una sola lista de precios: la cargada desde Excel vinculada a su lista de Tango. *@
+
+@using GAPPLE.Client.Components.ListasPrecio
+
+@inject SeguridadService SeguridadService
+@inject ListasPrecioService ListasPrecioService
+@inject RadzenDialogService RadzenDialogService
+@inject IJSFunction JSFunction
+@inject SesionDTO SesionDTO
+
+@if (showForm)
+{
+    <RadzenText Text="Mis listas de precios" TextStyle="TextStyle.DisplayH4" TextAlign="TextAlign.Center" />
+    <RadzenText TextStyle="TextStyle.Caption" TextAlign="TextAlign.Center" class="rz-mb-2" Style="display:block">
+        @(esAdministrador
+            ? "Como administrador ves todos los clientes. La lista de precios de cada uno es la de su lista de Tango."
+            : "Tus clientes con su lista de precios. Seleccioná uno para ver los precios.")
+    </RadzenText>
+
+    <RadzenDataGrid Data="clientes" AllowFiltering="true" AllowSorting="true" AllowVirtualization="true" Density="Density.Compact"
+                    FilterCaseSensitivity="FilterCaseSensitivity.CaseInsensitive" FilterMode="FilterMode.Simple"
+                    SelectionMode="DataGridSelectionMode.Single" RowSelect="@((ClienteListaPrecio c) => seleccionado = c)"
+                    EmptyText="No tenés clientes asignados" ShowEmptyMessage="true" Style="height: 38vh;">
+        <Columns>
+            <RadzenDataGridColumn Property="@nameof(ClienteListaPrecio.CodigoCliente)" Title="Código" TextAlign="TextAlign.Right" Width="90px" />
+            <RadzenDataGridColumn Property="@nameof(ClienteListaPrecio.RazonSocial)" Title="Cliente" />
+            <RadzenDataGridColumn Property="@nameof(ClienteListaPrecio.CodListaTango)" Title="Lista de Tango" Width="220px">
+                <Template Context="c">
+                    @if (string.IsNullOrWhiteSpace(c.CodListaTango))
+                    {
+                        <span style="color:var(--rz-text-tertiary-color)">Sin lista</span>
+                    }
+                    else
+                    {
+                        <span>@c.CodListaTango@(string.IsNullOrWhiteSpace(c.DescripcionListaTango) ? "" : $" · {c.DescripcionListaTango}")</span>
+                    }
+                </Template>
+            </RadzenDataGridColumn>
+            <RadzenDataGridColumn Property="@nameof(ClienteListaPrecio.NombreLista)" Title="Lista de precios">
+                <Template Context="c">
+                    @if (c.TieneLista)
+                    {
+                        <span>@c.NombreLista</span>
+                        @if (c.VigenciaDesde is DateTime desde)
+                        {
+                            <span style="font-size:0.75rem;color:var(--rz-text-secondary-color)"> · vigente desde @desde.ToString("dd/MM/yyyy")</span>
+                        }
+                    }
+                    else
+                    {
+                        <span style="color:var(--rz-text-tertiary-color)" title="Todavía no se cargó la lista de precios de su lista de Tango">Sin cargar</span>
+                    }
+                </Template>
+            </RadzenDataGridColumn>
+            <RadzenDataGridColumn Width="120px" Filterable="false" Sortable="false" TextAlign="TextAlign.Center">
+                <Template Context="c">
+                    @if (c.TieneLista)
+                    {
+                        <RadzenButton Text="Excel" Icon="download" ButtonStyle="ButtonStyle.Success" Variant="Variant.Flat" Size="ButtonSize.ExtraSmall"
+                                      title="Descargar la lista de precios en Excel" Click="@(() => Descargar(c))" @onclick:stopPropagation="true" />
+                    }
+                </Template>
+            </RadzenDataGridColumn>
+        </Columns>
+    </RadzenDataGrid>
+
+    @if (seleccionado?.TieneLista == true)
+    {
+        <div class="rz-mt-3">
+            <ListaPrecioDetalle IdListaPrecio="seleccionado.IdListaPrecio.Value" Titulo="@Titulo(seleccionado)" Height="40vh" />
+        </div>
+    }
+    else if (seleccionado != null)
+    {
+        <RadzenAlert AlertStyle="AlertStyle.Info" Variant="Variant.Flat" Shade="Shade.Lighter" AllowClose="false" class="rz-mt-3">
+            Todavía no se cargó la lista de precios de «@seleccionado.RazonSocial»@(string.IsNullOrWhiteSpace(seleccionado.CodListaTango) ? "" : $" (lista {seleccionado.CodListaTango} de Tango)").
+        </RadzenAlert>
+    }
+    else if (clientes.Any())
+    {
+        <RadzenText TextStyle="TextStyle.Body2" TextAlign="TextAlign.Center" class="rz-mt-4" Style="display:block">Seleccioná un cliente para ver sus precios.</RadzenText>
+    }
+}
+else
+{
+    <Loader />
+}
+
+@code {
+    bool showForm, esAdministrador;
+    List<ClienteListaPrecio> clientes = new();
+    ClienteListaPrecio seleccionado;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await SeguridadService.ValidatePageAccess();
+        esAdministrador = SesionDTO.Rol == "1";
+        clientes = await ListasPrecioService.GetMisListas();
+        showForm = true;
+    }
+
+    static string Titulo(ClienteListaPrecio c)
+    {
+        string titulo = $"{c.RazonSocial} · {c.NombreLista}";
+        return c.VigenciaDesde is DateTime desde ? $"{titulo} (vigente desde {desde:dd/MM/yyyy})" : titulo;
+    }
+
+    async Task Descargar(ClienteListaPrecio c)
+    {
+        RadzenDialogService.OpenBusy("Descargando...");
+        var response = await ListasPrecioService.GetArchivo(c.IdListaPrecio!.Value);
+        RadzenDialogService.CloseDialog();
+
+        if (response.IsOk)
+            await JSFunction.DownloadFile(response.DataBytes, response.Message ?? $"{c.NombreLista}.xlsx");
+        else
+            await RadzenDialogService.ShowAlertAsync("No se pudo descargar la lista de precios. Verifique que el cliente siga asignado a su cartera.", MensajesHelper.Title);
+    }
+}

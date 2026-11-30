@@ -37,6 +37,23 @@ namespace GAPPLE.Server.Controllers
             return lista;
         }
 
+        /// <summary>
+        /// Todos los clientes con solo código y razón social, para la pantalla de asignación. Usa una consulta liviana en vez de
+        /// prc_get_Clientes (que trae todos los datos de Tango de cada cliente y hacía lenta la pantalla).
+        /// </summary>
+        [HttpGet("clientes")]
+        public IActionResult GetClientes()
+        {
+            try
+            {
+                var clientes = Helpers.CarteraClientes.Obtener(DefaultConnectionString, null)
+                    .Select(c => new Cliente { IdCliente = c.IdCliente, CodigoCliente = c.CodigoCliente, RazonSocial = c.RazonSocial })
+                    .ToList();
+                return Ok(clientes);
+            }
+            catch (Exception ex) { return StatusCode(500, ex.Message); }
+        }
+
         [HttpGet("default")]
         public string GetVendedorDefault(int idCliente)
         {
