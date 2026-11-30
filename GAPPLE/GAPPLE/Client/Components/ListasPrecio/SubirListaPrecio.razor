@@ -49,7 +49,7 @@
             </RadzenColumn>
             <RadzenColumn Size="12" SizeMD="8" SizeLG="4">
                 <RadzenStack Orientation="Orientation.Vertical" Gap="4px">
-                    <RadzenLabel Text="Lista de Tango (se asigna sola a sus clientes):" Component="listaTango" />
+                    <RadzenLabel Text="Lista de Tango (la ven los clientes que la tienen):" Component="listaTango" />
                     <ListaTangoDropDown Name="listaTango" ListasTango="ListasTango" Listas="Listas" IdListaPrecio="Destino?.IdListaPrecio"
                                         @bind-Value="codTango" />
                 </RadzenStack>
@@ -64,21 +64,20 @@
         @if (Destino != null)
         {
             <RadzenAlert AlertStyle="AlertStyle.Warning" Variant="Variant.Flat" Shade="Shade.Lighter" AllowClose="false" class="rz-mt-3">
-                Se van a reemplazar los precios de la lista «@Destino.Nombre» (@Destino.CantidadArticulos artículos, asignada a @Destino.CantidadClientes clientes)
-                por los de este archivo. Las asignaciones a clientes y vendedores se mantienen.
+                Se van a reemplazar los precios de la lista «@Destino.Nombre» (@Destino.CantidadArticulos artículos, la tienen @Destino.CantidadClientes clientes)
+                por los de este archivo.
             </RadzenAlert>
         }
         else if (codTango != null)
         {
             <RadzenAlert AlertStyle="AlertStyle.Info" Variant="Variant.Flat" Shade="Shade.Lighter" AllowClose="false" class="rz-mt-3">
-                Se va a crear una lista nueva. Todos los clientes con la lista @codTango en Tango la van a ver solos, para cada uno de sus vendedores.
-                Las excepciones por cliente se cargan en la pestaña «Asignación por cliente».
+                Se va a crear una lista nueva. Los vendedores la van a ver en «Mis listas» para los clientes con la lista @codTango en Tango.
             </RadzenAlert>
         }
         else
         {
             <RadzenAlert AlertStyle="AlertStyle.Info" Variant="Variant.Flat" Shade="Shade.Lighter" AllowClose="false" class="rz-mt-3">
-                Se va a crear una lista nueva sin vincular a Tango: hay que asignarla cliente por cliente en la pestaña «Asignación por cliente».
+                Se va a crear una lista nueva sin vincular a Tango: no la va a ver ningún vendedor hasta que la vincules con una lista de Tango.
             </RadzenAlert>
         }
 
@@ -167,7 +166,7 @@
         if (destino != null)
         {
             var confirma = await RadzenDialogService.Confirm(
-                $"Se van a reemplazar los precios de «{destino.Nombre}» (asignada a {destino.CantidadClientes} clientes). ¿Continuar?",
+                $"Se van a reemplazar los precios de «{destino.Nombre}» (la tienen {destino.CantidadClientes} clientes). ¿Continuar?",
                 "Actualizar lista de precios", RadzenDialogService.ConfirmOptions("Reemplazar", "Cancelar"));
             if (confirma != true)
                 return;

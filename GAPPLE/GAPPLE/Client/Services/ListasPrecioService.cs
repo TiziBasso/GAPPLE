@@ -7,7 +7,7 @@ using System.Net.Http.Json;
 namespace GAPPLE.Client.Services
 {
     /// <summary>
-    /// Listas de precios cargadas desde Excel y su asignacion por cliente y vendedor.
+    /// Listas de precios cargadas desde Excel, vinculadas a listas de Tango, y "Mis listas" de cada vendedor.
     /// </summary>
     public class ListasPrecioService
     {
@@ -94,24 +94,13 @@ namespace GAPPLE.Client.Services
         }
         #endregion
 
-        #region Asignacion por cliente y vendedor
-        /// <summary>Listas automaticas del cliente (por su lista de Tango) y excepciones guardadas a mano por vendedor.</summary>
-        public async ValueTask<ListasPrecioClienteConfig> GetPorCliente(int idCliente)
+        #region Mis listas
+        /// <summary>
+        /// Clientes de la cartera del usuario logueado (todos si es administrador) con su lista de precios y su nota de pedido.
+        /// </summary>
+        public async ValueTask<List<ClienteListaPrecio>> GetMisListas()
         {
-            return await HttpClient.GetFromJsonAsync<ListasPrecioClienteConfig>($"{URI_BASE}/cliente?idCliente={idCliente}") ?? new();
-        }
-
-        public async ValueTask<bool> PostPorCliente(int idCliente, List<ListasPrecioVendedor> vendedores)
-        {
-            var request = new ListasPrecioClienteRequest { IdCliente = idCliente, Usuario = SesionDTO.Nombre, Vendedores = vendedores };
-            var response = await HttpClient.PostAsJsonAsync($"{URI_BASE}/cliente", request);
-            return response.IsSuccessStatusCode;
-        }
-
-        /// <summary>Listas que puede ver el usuario logueado (las de sus clientes, o todas si es administrador).</summary>
-        public async ValueTask<List<ListaPrecioClienteVendedor>> GetMisListas()
-        {
-            return await HttpClient.GetFromJsonAsync<List<ListaPrecioClienteVendedor>>($"{URI_BASE}/vendedor?idUsuario={SesionDTO.IdUsuario}") ?? new();
+            return await HttpClient.GetFromJsonAsync<List<ClienteListaPrecio>>($"{URI_BASE}/vendedor?idUsuario={SesionDTO.IdUsuario}") ?? new();
         }
         #endregion
     }

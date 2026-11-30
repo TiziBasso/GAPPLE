@@ -1,10 +1,10 @@
 @page "/clientes/listas-precio"
+@* Carga de listas de precios desde Excel (administradores). Cada lista se vincula a una lista de precios de Tango: los clientes
+   que tienen esa lista en Tango la ven en "Mis listas" (un cliente tiene una sola lista de precios). No se asigna a mano. *@
 
 @using GAPPLE.Client.Components.ListasPrecio
 
 @inject SeguridadService SeguridadService
-@inject ClientesService ClientesService
-@inject VendedoresPorClienteService VendedoresPorClienteService
 @inject ListasPrecioService ListasPrecioService
 @inject OrdenesService OrdenesService
 @inject RadzenDialogService RadzenDialogService
@@ -14,176 +14,61 @@
 {
     <RadzenText Text="Listas de precios" TextStyle="TextStyle.DisplayH4" TextAlign="TextAlign.Center" />
 
-    <RadzenTabs SelectedIndex="tabIndex" SelectedIndexChanged="@(i => tabIndex = i)">
-        <Tabs>
-            <RadzenTabsItem Text="Listas cargadas">
-                @if (subiendo)
-                {
-                    <SubirListaPrecio Listas="listas" ListasTango="listasTango" ListaDestino="listaDestino" OnGuardado="ListaGuardada" OnCancelar="CerrarSubida" />
-                }
-                else
-                {
-                    <RadzenDataGrid @ref="gridListas" Data="listas" AllowFiltering="true" AllowSorting="true" Density="Density.Compact"
-                                    FilterCaseSensitivity="FilterCaseSensitivity.CaseInsensitive" FilterMode="FilterMode.Simple"
-                                    EmptyText="Todavía no hay listas cargadas" ShowEmptyMessage="true" Style="height: 70vh;">
-                        <HeaderTemplate>
-                            <RadzenButton Icon="upload_file" Text="Subir lista desde Excel" ButtonStyle="ButtonStyle.Secondary" Click="@(() => AbrirSubida(null))" />
-                        </HeaderTemplate>
-                        <Columns>
-                            <RadzenDataGridColumn Property="@nameof(ListaPrecioImportada.Nombre)" Title="Lista" />
-                            <RadzenDataGridColumn Property="@nameof(ListaPrecioImportada.VigenciaDesde)" Title="Vigente desde" Width="120px" Filterable="false">
-                                <Template Context="l">@l.VigenciaDesde?.ToString("dd/MM/yyyy")</Template>
-                            </RadzenDataGridColumn>
-                            <RadzenDataGridColumn Property="@nameof(ListaPrecioImportada.CodListaTango)" Title="Lista de Tango" Width="240px" Filterable="false">
-                                <Template Context="l">
-                                    @if (l.CodListaTango != null)
-                                    {
-                                        <span>@l.CodListaTango · @l.DescripcionListaTango</span>
-                                    }
-                                    else
-                                    {
-                                        <RadzenBadge BadgeStyle="BadgeStyle.Light" Text="Sin vincular" />
-                                    }
-                                </Template>
-                            </RadzenDataGridColumn>
-                            <RadzenDataGridColumn Property="@nameof(ListaPrecioImportada.CantidadArticulos)" Title="Artículos" TextAlign="TextAlign.Right" Width="95px" Filterable="false" />
-                            <RadzenDataGridColumn Property="@nameof(ListaPrecioImportada.CantidadClientes)" Title="Clientes" TextAlign="TextAlign.Right" Width="90px" Filterable="false" />
-                            <RadzenDataGridColumn Property="@nameof(ListaPrecioImportada.NombreArchivo)" Title="Archivo" />
-                            <RadzenDataGridColumn Property="@nameof(ListaPrecioImportada.FechaActualizacion)" Title="Última actualización" Width="200px" Filterable="false">
-                                <Template Context="l">@l.FechaActualizacion?.ToString("dd/MM/yyyy HH:mm") @l.UsuarioActualizacion</Template>
-                            </RadzenDataGridColumn>
-                            <RadzenDataGridColumn Width="175px" Filterable="false" Sortable="false" TextAlign="TextAlign.Center">
-                                <Template Context="l">
-                                    <RadzenButton Icon="link" ButtonStyle="ButtonStyle.Secondary" Variant="Variant.Flat" Size="ButtonSize.ExtraSmall"
-                                                  title="Vincular con una lista de Tango" Click="@(() => VincularTango(l))" />
-                                    <RadzenButton Icon="visibility" ButtonStyle="ButtonStyle.Info" Variant="Variant.Flat" Size="ButtonSize.ExtraSmall"
-                                                  title="Ver precios" Click="@(() => VerPrecios(l))" />
-                                    <RadzenButton Icon="upload" ButtonStyle="ButtonStyle.Warning" Variant="Variant.Flat" Size="ButtonSize.ExtraSmall"
-                                                  title="Actualizar precios con un Excel nuevo" Click="@(() => AbrirSubida(l))" />
-                                    <RadzenButton Icon="download" ButtonStyle="ButtonStyle.Success" Variant="Variant.Flat" Size="ButtonSize.ExtraSmall"
-                                                  title="Descargar el Excel original" Click="@(() => Descargar(l))" />
-                                    <RadzenButton Icon="delete" ButtonStyle="ButtonStyle.Danger" Variant="Variant.Flat" Size="ButtonSize.ExtraSmall"
-                                                  title="Eliminar lista" Click="@(() => Eliminar(l))" />
-                                </Template>
-                            </RadzenDataGridColumn>
-                        </Columns>
-                    </RadzenDataGrid>
-                }
-            </RadzenTabsItem>
-
-            <RadzenTabsItem Text="Asignación por cliente">
-                @if (!listas.Any())
-                {
-                    <RadzenAlert AlertStyle="AlertStyle.Info" Variant="Variant.Flat" Shade="Shade.Lighter" AllowClose="false">
-                        Todavía no hay listas de precios cargadas. Subí la primera en la pestaña «Listas cargadas».
-                    </RadzenAlert>
-                }
-                else
-                {
-                    <RadzenRow Gap="1rem" class="rz-mb-3">
-                        <RadzenColumn Size="12" SizeMD="6" SizeLG="5">
-                            <RadzenStack Orientation="Orientation.Vertical" Gap="4px">
-                                <RadzenLabel Text="Cliente:" />
-                                <RadzenDropDownDataGrid Data="clientes" @bind-Value="clienteSeleccionado" AllowSorting="false"
-                                                        AllowFiltering="true" AllowVirtualization="true" Density="Density.Compact"
-                                                        FilterCaseSensitivity="FilterCaseSensitivity.CaseInsensitive"
-                                                        TextProperty="@nameof(Cliente.RazonSocial)" Disabled="cargando"
-                                                        Change="OnClienteChange" Style="width:100%">
-                                    <Columns>
-                                        <RadzenDropDownDataGridColumn Property="@nameof(Cliente.CodigoCliente)" Title="Código" Width="5rem" />
-                                        <RadzenDropDownDataGridColumn Property="@nameof(Cliente.RazonSocial)" Title="Razón Social" />
-                                    </Columns>
-                                </RadzenDropDownDataGrid>
-                            </RadzenStack>
-                        </RadzenColumn>
-                    </RadzenRow>
-
-                    @if (cargando)
-                    {
-                        <Loader />
-                    }
-                    else if (clienteSeleccionado != null && !filas.Any())
-                    {
-                        <RadzenAlert AlertStyle="AlertStyle.Warning" Variant="Variant.Flat" Shade="Shade.Lighter" AllowClose="false" Title="El cliente no tiene vendedores asignados">
-                            Las listas de precios se asignan por vendedor. Primero asigná los vendedores del cliente en
-                            <RadzenLink Path="clientes/vendedores" Text="Asignación de vendedores por cliente" />.
-                        </RadzenAlert>
-                    }
-                    else if (clienteSeleccionado != null)
-                    {
-                        <RadzenCard>
-                            <RadzenText TextStyle="TextStyle.Subtitle1" Text="Listas de precios por vendedor" class="rz-mb-0" />
-                            <RadzenText TextStyle="TextStyle.Caption" class="rz-mb-2" Style="display:block">
-                                Los administradores aparecen en todos los clientes, aunque no estén en la asignación de vendedores.
-                            </RadzenText>
-                            <RadzenAlert AlertStyle="@(automaticas.Any() ? AlertStyle.Success : AlertStyle.Info)" Variant="Variant.Flat" Shade="Shade.Lighter"
-                                         AllowClose="false" Size="AlertSize.Small" class="rz-mb-2">
-                                Lista en Tango: <strong>@(TextoListaTango(clienteSeleccionado.CodListaPrecioDefault))</strong>.
-                                @if (automaticas.Any())
-                                {
-                                    <span>
-                                        Por eso todos sus vendedores ven automáticamente
-                                        <strong>@string.Join(", ", listas.Where(l => automaticas.Contains(l.IdListaPrecio)).Select(l => l.Nombre))</strong>.
-                                        Si se la sacás a un vendedor queda como excepción solo para este cliente.
-                                    </span>
-                                }
-                                else
-                                {
-                                    <span>No hay ninguna lista cargada vinculada a esa lista de Tango: las listas se asignan a mano.</span>
-                                }
-                            </RadzenAlert>
-
-                            @foreach (var fila in filas)
-                            {
-                                <RadzenRow AlignItems="AlignItems.Center" Gap="1rem" class="rz-py-2" Style="border-top: var(--rz-border-base-200);" @key="fila.IdUsuario">
-                                    <RadzenColumn Size="12" SizeMD="4">
-                                        <RadzenStack Orientation="Orientation.Vertical" Gap="0">
-                                            <RadzenText TextStyle="TextStyle.Body1" class="rz-m-0"><strong>@fila.ApellidoYNombre</strong></RadzenText>
-                                            <RadzenStack Orientation="Orientation.Horizontal" AlignItems="AlignItems.Center" Gap="0.5rem">
-                                                <RadzenText TextStyle="TextStyle.Caption" class="rz-m-0">@fila.NombreUsuario</RadzenText>
-                                                @if (fila.EsAdministrador)
-                                                {
-                                                    <RadzenBadge BadgeStyle="BadgeStyle.Info" Text="Administrador" />
-                                                }
-                                                @if (EsPendiente(fila))
-                                                {
-                                                    <RadzenBadge BadgeStyle="BadgeStyle.Warning" Text="Pendiente de guardar" />
-                                                }
-                                            </RadzenStack>
-                                        </RadzenStack>
-                                    </RadzenColumn>
-                                    <RadzenColumn Size="12" SizeMD="8">
-                                        <RadzenDropDown TValue="IEnumerable<int>" Data="listas" @bind-Value="fila.IdListas" Multiple="true" Chips="true"
-                                                        ValueProperty="@nameof(ListaPrecioImportada.IdListaPrecio)" TextProperty="@nameof(ListaPrecioImportada.Nombre)"
-                                                        AllowClear="true" AllowFiltering="true" FilterCaseSensitivity="FilterCaseSensitivity.CaseInsensitive"
-                                                        FilterOperator="StringFilterOperator.Contains" FilterPlaceholder="Buscar lista..."
-                                                        Placeholder="Sin listas asignadas" Style="width:100%">
-                                            <Template Context="lista">
-                                                @(((ListaPrecioImportada)lista).Nombre)
-                                                @if (((ListaPrecioImportada)lista).VigenciaDesde is DateTime desde)
-                                                {
-                                                    <span class="rz-text-caption"> (vigente desde @desde.ToString("dd/MM/yyyy"))</span>
-                                                }
-                                                @if (automaticas.Contains(((ListaPrecioImportada)lista).IdListaPrecio))
-                                                {
-                                                    <span class="rz-text-caption"> · automática por Tango</span>
-                                                }
-                                            </Template>
-                                        </RadzenDropDown>
-                                    </RadzenColumn>
-                                </RadzenRow>
-                            }
-
-                            <RadzenStack Orientation="Orientation.Horizontal" JustifyContent="JustifyContent.End" Gap="0.5rem" class="rz-mt-3">
-                                <RadzenButton Icon="cancel" ButtonStyle="ButtonStyle.Danger" Text="Cancelar" Click="Cancelar" Disabled="@(!HayCambios)" />
-                                <RadzenButton Icon="save" ButtonStyle="ButtonStyle.Success" Text="Guardar" Click="Guardar" Disabled="@(!HayCambios)" />
-                            </RadzenStack>
-                        </RadzenCard>
-                    }
-                }
-            </RadzenTabsItem>
-        </Tabs>
-    </RadzenTabs>
+    @if (subiendo)
+    {
+        <SubirListaPrecio Listas="listas" ListasTango="listasTango" ListaDestino="listaDestino" OnGuardado="ListaGuardada" OnCancelar="CerrarSubida" />
+    }
+    else
+    {
+        <RadzenText TextStyle="TextStyle.Caption" class="rz-mb-2" Style="display:block">
+            Cada lista se vincula a una lista de precios de Tango: la ven los vendedores de los clientes que tienen esa lista en Tango.
+        </RadzenText>
+        <RadzenDataGrid @ref="gridListas" Data="listas" AllowFiltering="true" AllowSorting="true" Density="Density.Compact"
+                        FilterCaseSensitivity="FilterCaseSensitivity.CaseInsensitive" FilterMode="FilterMode.Simple"
+                        EmptyText="Todavía no hay listas cargadas" ShowEmptyMessage="true" Style="height: 72vh;">
+            <HeaderTemplate>
+                <RadzenButton Icon="upload_file" Text="Subir lista desde Excel" ButtonStyle="ButtonStyle.Secondary" Click="@(() => AbrirSubida(null))" />
+            </HeaderTemplate>
+            <Columns>
+                <RadzenDataGridColumn Property="@nameof(ListaPrecioImportada.Nombre)" Title="Lista" />
+                <RadzenDataGridColumn Property="@nameof(ListaPrecioImportada.VigenciaDesde)" Title="Vigente desde" Width="120px" Filterable="false">
+                    <Template Context="l">@l.VigenciaDesde?.ToString("dd/MM/yyyy")</Template>
+                </RadzenDataGridColumn>
+                <RadzenDataGridColumn Property="@nameof(ListaPrecioImportada.CodListaTango)" Title="Lista de Tango" Width="240px" Filterable="false">
+                    <Template Context="l">
+                        @if (l.CodListaTango != null)
+                        {
+                            <span>@l.CodListaTango · @l.DescripcionListaTango</span>
+                        }
+                        else
+                        {
+                            <RadzenBadge BadgeStyle="BadgeStyle.Warning" Text="Sin vincular: no la ve nadie" />
+                        }
+                    </Template>
+                </RadzenDataGridColumn>
+                <RadzenDataGridColumn Property="@nameof(ListaPrecioImportada.CantidadArticulos)" Title="Artículos" TextAlign="TextAlign.Right" Width="95px" Filterable="false" />
+                <RadzenDataGridColumn Property="@nameof(ListaPrecioImportada.CantidadClientes)" Title="Clientes" TextAlign="TextAlign.Right" Width="90px" Filterable="false" />
+                <RadzenDataGridColumn Property="@nameof(ListaPrecioImportada.NombreArchivo)" Title="Archivo" />
+                <RadzenDataGridColumn Property="@nameof(ListaPrecioImportada.FechaActualizacion)" Title="Última actualización" Width="200px" Filterable="false">
+                    <Template Context="l">@l.FechaActualizacion?.ToString("dd/MM/yyyy HH:mm") @l.UsuarioActualizacion</Template>
+                </RadzenDataGridColumn>
+                <RadzenDataGridColumn Width="175px" Filterable="false" Sortable="false" TextAlign="TextAlign.Center">
+                    <Template Context="l">
+                        <RadzenButton Icon="link" ButtonStyle="ButtonStyle.Secondary" Variant="Variant.Flat" Size="ButtonSize.ExtraSmall"
+                                      title="Vincular con una lista de Tango" Click="@(() => VincularTango(l))" />
+                        <RadzenButton Icon="visibility" ButtonStyle="ButtonStyle.Info" Variant="Variant.Flat" Size="ButtonSize.ExtraSmall"
+                                      title="Ver precios" Click="@(() => VerPrecios(l))" />
+                        <RadzenButton Icon="upload" ButtonStyle="ButtonStyle.Warning" Variant="Variant.Flat" Size="ButtonSize.ExtraSmall"
+                                      title="Actualizar precios con un Excel nuevo" Click="@(() => AbrirSubida(l))" />
+                        <RadzenButton Icon="download" ButtonStyle="ButtonStyle.Success" Variant="Variant.Flat" Size="ButtonSize.ExtraSmall"
+                                      title="Descargar el Excel original" Click="@(() => Descargar(l))" />
+                        <RadzenButton Icon="delete" ButtonStyle="ButtonStyle.Danger" Variant="Variant.Flat" Size="ButtonSize.ExtraSmall"
+                                      title="Eliminar lista" Click="@(() => Eliminar(l))" />
+                    </Template>
+                </RadzenDataGridColumn>
+            </Columns>
+        </RadzenDataGrid>
+    }
 }
 else
 {
@@ -192,29 +77,20 @@ else
 
 @code {
     bool showForm;
-    int tabIndex;
     List<ListaPrecioImportada> listas = new();
     List<ListaDePrecios> listasTango = new();
-
-    protected override async Task OnInitializedAsync()
-    {
-        await SeguridadService.ValidatePageAccess();
-        clientes = await ClientesService.GetClientes() ?? new();
-        listas = await ListasPrecioService.GetListas();
-        listasTango = await OrdenesService.GetListasDePrecio() ?? new();
-        // Mismo criterio que /clientes/vendedores: los administradores son vendedores de todos los clientes
-        administradores = (await SeguridadService.GetUsuarios(null, null, null, false, false) ?? new())
-            .Where(u => u.Perfil == PERFIL_ADMINISTRADOR)
-            .OrderBy(u => u.ApellidoYNombre)
-            .ToList();
-        showForm = true;
-    }
-
-    // ---------- Listas cargadas ----------
 
     RadzenDataGrid<ListaPrecioImportada> gridListas;
     bool subiendo;
     ListaPrecioImportada listaDestino;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await SeguridadService.ValidatePageAccess();
+        listas = await ListasPrecioService.GetListas();
+        listasTango = await OrdenesService.GetListasDePrecio() ?? new();
+        showForm = true;
+    }
 
     void AbrirSubida(ListaPrecioImportada destino)
     {
@@ -259,16 +135,7 @@ else
         {
             RadzenDialogService.NotifySuccess();
             await RecargarListas();
-            // Cambian las listas automáticas del cliente abierto en la otra pestaña
-            if (clienteSeleccionado != null)
-                await CargarAsignaciones();
         }
-    }
-
-    string TextoListaTango(string codigo)
-    {
-        var tango = listasTango.FirstOrDefault(t => t.CodigoTango?.Trim() == codigo?.Trim());
-        return tango == null ? (string.IsNullOrWhiteSpace(codigo) ? "sin lista" : codigo) : $"{tango.CodigoTango} · {tango.Descripcion}";
     }
 
     async Task Descargar(ListaPrecioImportada lista)
@@ -286,7 +153,7 @@ else
     async Task Eliminar(ListaPrecioImportada lista)
     {
         string mensaje = lista.CantidadClientes > 0
-            ? $"La lista «{lista.Nombre}» está asignada a {lista.CantidadClientes} clientes: los vendedores dejarán de verla. ¿Eliminarla?"
+            ? $"La lista «{lista.Nombre}» la tienen {lista.CantidadClientes} clientes por su lista de Tango: los vendedores dejarán de verla. ¿Eliminarla?"
             : $"¿Eliminar la lista «{lista.Nombre}»?";
         if (await RadzenDialogService.Confirm(mensaje, "Eliminar lista de precios", RadzenDialogService.ConfirmOptions("Eliminar", "Cancelar")) != true)
             return;
@@ -303,133 +170,5 @@ else
 
         RadzenDialogService.NotifyDelete(lista.Nombre);
         await RecargarListas();
-        // Las asignaciones de esa lista se borraron: se refresca el cliente abierto en la otra pestaña
-        if (clienteSeleccionado != null)
-            await CargarAsignaciones();
-    }
-
-    // ---------- Asignación por cliente ----------
-
-    const int PERFIL_ADMINISTRADOR = 1;
-    List<Usuario> administradores = new();
-    List<Cliente> clientes = new();
-    Cliente clienteSeleccionado;
-    bool cargando;
-    List<FilaVendedor> filas = new();
-    // Listas que hoy ve cada vendedor (automáticas + agregadas - excluidas), para detectar cambios y para cancelar
-    Dictionary<int, HashSet<int>> originales = new();
-    // Listas que le tocan al cliente por su lista de Tango
-    HashSet<int> automaticas = new();
-
-    bool HayCambios => filas.Any(EsPendiente);
-
-    bool EsPendiente(FilaVendedor fila) =>
-        !fila.IdListas.ToHashSet().SetEquals(Originales(fila.IdUsuario));
-
-    // Un vendedor sin nada guardado ve solo las automáticas
-    HashSet<int> Originales(int idUsuario) => originales.GetValueOrDefault(idUsuario) ?? automaticas;
-
-    async Task OnClienteChange(object value) => await CargarAsignaciones();
-
-    async Task CargarAsignaciones()
-    {
-        filas = new();
-        originales = new();
-        automaticas = new();
-        if (clienteSeleccionado?.IdCliente == null)
-            return;
-
-        cargando = true;
-        int idCliente = clienteSeleccionado.IdCliente.Value;
-        var vendedoresTask = VendedoresPorClienteService.GetVendedoresPorCliente(idCliente).AsTask();
-        var configTask = ListasPrecioService.GetPorCliente(idCliente).AsTask();
-        await Task.WhenAll(vendedoresTask, configTask);
-
-        // Solo se muestran los administradores y los vendedores asignados hoy al cliente;
-        // lo guardado para vendedores ya desasignados se descarta al guardar.
-        // Cada vendedor ve las automáticas, más las que se le agregaron, menos las que se le quitaron.
-        var config = configTask.Result;
-        automaticas = config.IdListasAutomaticas.ToHashSet();
-        originales = config.Excepciones
-            .GroupBy(x => x.IdUsuario)
-            .ToDictionary(g => g.Key, g =>
-            {
-                var ve = automaticas.Where(id => !g.Any(x => x.Excluida && x.IdListaPrecio == id)).ToHashSet();
-                ve.UnionWith(g.Where(x => !x.Excluida).Select(x => x.IdListaPrecio));
-                return ve;
-            });
-
-        var idsAdministradores = administradores.Select(a => a.IdUsuario).ToHashSet();
-        var filasAdministradores = administradores
-            .Select(a => NuevaFila(a.IdUsuario, a.ApellidoYNombre, a.NombreUsuario, esAdministrador: true));
-        var filasVendedores = (vendedoresTask.Result ?? new())
-            .Where(v => !idsAdministradores.Contains(v.IdUsuario))
-            .OrderBy(v => v.ApellidoYNombre)
-            .Select(v => NuevaFila(v.IdUsuario, v.ApellidoYNombre, v.NombreUsuario, esAdministrador: false));
-
-        filas = filasAdministradores.Concat(filasVendedores).ToList();
-
-        cargando = false;
-    }
-
-    FilaVendedor NuevaFila(int idUsuario, string apellidoYNombre, string nombreUsuario, bool esAdministrador) => new()
-    {
-        IdUsuario = idUsuario,
-        ApellidoYNombre = apellidoYNombre,
-        NombreUsuario = nombreUsuario,
-        EsAdministrador = esAdministrador,
-        IdListas = Originales(idUsuario).ToList()
-    };
-
-    async Task Cancelar()
-    {
-        if (!HayCambios || await RadzenDialogService.CancelOperation())
-        {
-            foreach (var fila in filas)
-                fila.IdListas = Originales(fila.IdUsuario).ToList();
-        }
-    }
-
-    async Task Guardar()
-    {
-        if (clienteSeleccionado?.IdCliente == null)
-            return;
-
-        if (!await RadzenDialogService.ConfirmOperation())
-            return;
-
-        // Van todos los vendedores, también los que quedaron sin listas: si el cliente tiene automáticas, eso es una exclusión
-        var vendedores = filas
-            .Select(f => new ListasPrecioVendedor { IdUsuario = f.IdUsuario, IdListas = f.IdListas.ToList() })
-            .ToList();
-
-        RadzenDialogService.OpenBusyWithLoader("Guardando...");
-        var ok = await ListasPrecioService.PostPorCliente(clienteSeleccionado.IdCliente.Value, vendedores);
-        RadzenDialogService.CloseDialog();
-
-        if (ok)
-        {
-            await CargarAsignaciones();
-            listas = await ListasPrecioService.GetListas(); // cambia la cantidad de clientes por lista
-            RadzenDialogService.NotifySuccess();
-        }
-        else
-            RadzenDialogService.NotifyInternalServerError();
-    }
-
-    class FilaVendedor
-    {
-        public int IdUsuario { get; set; }
-        public string ApellidoYNombre { get; set; }
-        public string NombreUsuario { get; set; }
-        public bool EsAdministrador { get; set; }
-
-        // El botón "limpiar" del dropdown múltiple asigna null: se normaliza a vacío
-        IEnumerable<int> _idListas = Enumerable.Empty<int>();
-        public IEnumerable<int> IdListas
-        {
-            get => _idListas;
-            set => _idListas = value ?? Enumerable.Empty<int>();
-        }
     }
 }

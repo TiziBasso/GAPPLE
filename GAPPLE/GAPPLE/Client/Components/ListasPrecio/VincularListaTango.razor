@@ -5,8 +5,8 @@
 
 <RadzenStack Orientation="Orientation.Vertical" Gap="0.75rem">
     <RadzenText TextStyle="TextStyle.Body2" class="rz-m-0">
-        Los clientes que tienen esta lista en Tango ven «@Lista.Nombre» solos, para cada uno de sus vendedores.
-        Las excepciones cargadas a mano por cliente se mantienen.
+        Los vendedores ven «@Lista.Nombre» en «Mis listas» para los clientes que tienen esta lista en Tango.
+        Cada lista de Tango se vincula a una sola lista cargada.
     </RadzenText>
 
     <ListaTangoDropDown ListasTango="ListasTango" Listas="Listas" IdListaPrecio="Lista.IdListaPrecio" @bind-Value="codTango" />

@@ -1,5 +1,5 @@
 @* Precios de una lista cargada desde Excel, con la descarga del Excel original.
-   El server valida que el usuario pueda ver la lista (asignada a alguno de sus clientes, o administrador). *@
+   El server valida que el usuario pueda ver la lista (la de alguno de sus clientes, o administrador). *@
 
 @inject ListasPrecioService ListasPrecioService
 @inject RadzenDialogService RadzenDialogService
@@ -49,7 +49,7 @@ else
 
         cargando = false;
         if (resultado == null)
-            error = "No se pudieron obtener los precios: la lista ya no está asignada a sus clientes o fue eliminada.";
+            error = "No se pudieron obtener los precios: la lista ya no es la de ninguno de sus clientes o fue eliminada.";
         else
             items = resultado;
     }

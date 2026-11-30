@@ -41,6 +41,18 @@ namespace GAPPLE.Client.Services
             return null;
         }
 
+        /// <summary>
+        /// Clientes de la pantalla Clientes: los asignados al usuario en "Asignación de vendedores por cliente"; el
+        /// administrador ve todos. null si falló la consulta.
+        /// </summary>
+        public async ValueTask<List<Cliente>> GetCartera()
+        {
+            var response = await HttpClient.GetAsync($"{URI_BASE}/cartera?idUsuario={SesionDTO.IdUsuario}");
+            return response.StatusCode == HttpStatusCode.OK
+                ? await response.Content.ReadFromJsonAsync<List<Cliente>>()
+                : null;
+        }
+
         public async ValueTask<Response> PostCLiente(Cliente cliente)
         {
             var response = await HttpClient.PostAsJsonAsync($"{URI_BASE}", cliente);

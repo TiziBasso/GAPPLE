@@ -121,87 +121,22 @@ namespace GAPPLE.Server.Data
         }
         #endregion
 
-        #region Asignacion por cliente y vendedor
+        #region Cartera
         /// <summary>
-        /// Listas que ve cada vendedor para cada cliente: las automaticas (por la lista de Tango del cliente) mas las agregadas a mano,
-        /// menos las excluidas a mano. La columna Automatica indica de donde sale cada una, y VendedorAsignado si el usuario
-        /// sigue asignado al cliente en VendedoresPorCliente (los administradores no figuran ahi).
+        /// Clientes de la cartera del usuario (VendedoresPorCliente; null = todos, para administradores) con su lista de Tango,
+        /// la lista de precios vinculada a esa lista de Tango y su nota de pedido. Columnas: IdCliente, CodigoCliente, RazonSocial,
+        /// CodListaTango, DescripcionListaTango, IdListaPrecio, NombreLista, VigenciaDesde, IdNotaPedido, NombreNota.
         /// </summary>
-        public DataTable ObtenerAsignaciones(int? idCliente, int? idUsuario)
+        public DataTable ObtenerCartera(int? idUsuario)
         {
             DataTable dt = new();
             using SqlConnection cnn = new(ConnectionString);
             SqlCommand cmd = cnn.CreateCommand();
             cmd.CommandType = CommandType.StoredProcedure;
-            cmd.CommandText = "prc_get_ListasPrecioPorClienteVendedor";
-            if (idCliente != null) cmd.Parameters.AddWithValue("@pIdCliente", idCliente);
-            if (idUsuario != null) cmd.Parameters.AddWithValue("@pIdUsuario", idUsuario);
+            cmd.CommandText = "prc_get_ListasPrecioCartera";
+            cmd.Parameters.Add("@pIdUsuario", SqlDbType.Int).Value = Valor(idUsuario);
             new SqlDataAdapter(cmd).Fill(dt);
             return dt;
-        }
-
-        /// <summary>
-        /// Tablas: [0] excepciones guardadas a mano (IdUsuario, IdListaPrecio, Excluida);
-        /// [1] listas automaticas del cliente por su lista de Tango (IdListaPrecio).
-        /// </summary>
-        public DataSet ObtenerConfigCliente(int idCliente)
-        {
-            DataSet ds = new();
-            using SqlConnection cnn = new(ConnectionString);
-            SqlCommand cmd = cnn.CreateCommand();
-            cmd.CommandType = CommandType.StoredProcedure;
-            cmd.CommandText = "prc_get_ListasPrecioConfigCliente";
-            cmd.Parameters.AddWithValue("@pIdCliente", idCliente);
-            new SqlDataAdapter(cmd).Fill(ds);
-            return ds;
-        }
-
-        /// <summary>
-        /// Reemplaza en una transaccion todas las excepciones del cliente. Por cada vendedor del request guarda la diferencia
-        /// entre lo que tiene que ver y las listas automaticas del cliente: las de mas como agregadas, las que faltan como excluidas.
-        /// </summary>
-        public void PersistirAsignaciones(ListasPrecioClienteRequest request, ICollection<int> idListasAutomaticas)
-        {
-            using SqlConnection cnn = new(ConnectionString);
-            cnn.Open();
-            using SqlTransaction tran = cnn.BeginTransaction();
-            try
-            {
-                SqlCommand del = cnn.CreateCommand();
-                del.Transaction = tran;
-                del.CommandType = CommandType.StoredProcedure;
-                del.CommandText = "prc_del_ListasPrecioPorClienteVendedor";
-                del.Parameters.AddWithValue("@pIdCliente", request.IdCliente);
-                del.ExecuteNonQuery();
-
-                foreach (var vendedor in request.Vendedores)
-                {
-                    var elegidas = vendedor.IdListas.ToHashSet();
-                    var agregadas = elegidas.Where(id => !idListasAutomaticas.Contains(id)).Select(id => (id, excluida: false));
-                    var excluidas = idListasAutomaticas.Where(id => !elegidas.Contains(id)).Select(id => (id, excluida: true));
-
-                    foreach (var (idLista, excluida) in agregadas.Concat(excluidas))
-                    {
-                        SqlCommand ins = cnn.CreateCommand();
-                        ins.Transaction = tran;
-                        ins.CommandType = CommandType.StoredProcedure;
-                        ins.CommandText = "prc_ins_ListasPrecioPorClienteVendedor";
-                        ins.Parameters.AddWithValue("@pIdCliente", request.IdCliente);
-                        ins.Parameters.AddWithValue("@pIdUsuario", vendedor.IdUsuario);
-                        ins.Parameters.AddWithValue("@pIdListaPrecio", idLista);
-                        ins.Parameters.AddWithValue("@pExcluida", excluida);
-                        ins.Parameters.AddWithValue("@pAltaUsuario", Valor(request.Usuario));
-                        ins.ExecuteNonQuery();
-                    }
-                }
-
-                tran.Commit();
-            }
-            catch
-            {
-                tran.Rollback();
-                throw;
-            }
         }
         #endregion
 

@@ -9,16 +9,14 @@ using Microsoft.Data.SqlClient;
 namespace GAPPLE.Server.Controllers
 {
     /// <summary>
-    /// Listas de precios cargadas desde Excel (ej. "Lista 174") y su asignacion por cliente y vendedor.
-    /// Un mismo cliente puede tener listas distintas segun el vendedor. Un vendedor solo ve las listas de los clientes que tiene
-    /// asignados en VendedoresPorCliente. Los administradores (perfil 1) son vendedores de todos los clientes sin figurar en esa
-    /// tabla (igual que en /clientes/vendedores), y ven todas las listas.
+    /// Listas de precios cargadas desde Excel (ej. "Lista 174"), vinculadas a una lista de precios de Tango. Un cliente tiene una
+    /// sola lista de precios, la de Tango: su lista es la importada vinculada a esa lista. Un vendedor ve en "Mis listas" los
+    /// clientes que tiene asignados en VendedoresPorCliente; los administradores (perfil 1), todos.
     /// </summary>
     [Route("api/[controller]")]
     [ApiController]
     public class ListasPrecioController : ControllerBase
     {
-        private const int PERFIL_ADMINISTRADOR = 1;
         private const int MAX_BYTES_ARCHIVO = 10 * 1024 * 1024;
         private const string TIPO_XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
         private string DefaultConnectionString { get; }
@@ -190,89 +188,17 @@ namespace GAPPLE.Server.Controllers
         }
         #endregion
 
-        #region Asignacion por cliente y vendedor
+        #region Mis listas
         /// <summary>
-        /// Pantalla de carga: las listas que le tocan al cliente por su lista de Tango y las excepciones guardadas a mano
-        /// para cada vendedor.
-        /// </summary>
-        [HttpGet("cliente")]
-        public IActionResult GetPorCliente(int idCliente)
-        {
-            try
-            {
-                DA_ListasPrecio da = new(DefaultConnectionString);
-                using DataSet ds = da.ObtenerConfigCliente(idCliente);
-                return Ok(new ListasPrecioClienteConfig
-                {
-                    Excepciones = ds.Tables[0].Rows.Cast<DataRow>().Select(r => new ListaPrecioExcepcion
-                    {
-                        IdUsuario = Convert.ToInt32(r["IdUsuario"]),
-                        IdListaPrecio = Convert.ToInt32(r["IdListaPrecio"]),
-                        Excluida = Convert.ToBoolean(r["Excluida"])
-                    }).ToList(),
-                    IdListasAutomaticas = ds.Tables[1].Rows.Cast<DataRow>().Select(r => Convert.ToInt32(r["IdListaPrecio"])).ToList()
-                });
-            }
-            catch (Exception ex) { return StatusCode(500, ex.Message); }
-        }
-
-        /// <summary>
-        /// Guarda lo que tiene que ver cada vendedor del cliente. Las listas automaticas se vuelven a leer aca (no se confia en
-        /// lo que mande el navegador) y solo se guarda la diferencia con ellas.
-        /// </summary>
-        [HttpPost("cliente")]
-        public IActionResult PostPorCliente(ListasPrecioClienteRequest request)
-        {
-            try
-            {
-                if (request == null || request.IdCliente <= 0)
-                    return BadRequest("Debe indicar el cliente");
-
-                DA_ListasPrecio da = new(DefaultConnectionString);
-                using DataSet ds = da.ObtenerConfigCliente(request.IdCliente);
-                var automaticas = ds.Tables[1].Rows.Cast<DataRow>().Select(r => Convert.ToInt32(r["IdListaPrecio"])).ToHashSet();
-                da.PersistirAsignaciones(request, automaticas);
-                return Ok();
-            }
-            catch (Exception ex) { return StatusCode(500, ex.Message); }
-        }
-
-        /// <summary>
-        /// Listas que puede ver el usuario: las de sus clientes asignados. El administrador ve las de todos los vendedores y,
-        /// ademas, las listas que todavia no estan asignadas a ningun cliente (con IdCliente = 0).
+        /// Clientes de la cartera del usuario (VendedoresPorCliente; el administrador ve todos) con su lista de Tango, la lista
+        /// de precios vinculada a esa lista y la nota de pedido de esa lista.
         /// </summary>
         [HttpGet("vendedor")]
         public IActionResult GetPorVendedor(int idUsuario)
         {
             try
             {
-                var administradores = IdsAdministradores();
-                bool admin = administradores.Contains(idUsuario);
-
-                DA_ListasPrecio da = new(DefaultConnectionString);
-                using DataTable dt = da.ObtenerAsignaciones(null, admin ? null : idUsuario);
-                var asignaciones = MapearAsignaciones(Vigentes(dt, administradores), conNombreVendedor: admin);
-
-                if (admin)
-                {
-                    var conClientes = asignaciones.Select(x => x.IdListaPrecio).ToHashSet();
-                    using DataTable listas = da.ObtenerListas();
-                    foreach (DataRow row in listas.Rows)
-                    {
-                        int idLista = Convert.ToInt32(row["IdListaPrecio"]);
-                        if (conClientes.Contains(idLista))
-                            continue;
-
-                        asignaciones.Add(new ListaPrecioClienteVendedor
-                        {
-                            IdListaPrecio = idLista,
-                            NombreLista = row["Nombre"].ToString(),
-                            VigenciaDesde = row["VigenciaDesde"] == DBNull.Value ? null : Convert.ToDateTime(row["VigenciaDesde"])
-                        });
-                    }
-                }
-
-                return Ok(asignaciones);
+                return Ok(CarteraClientes.DelUsuario(DefaultConnectionString, idUsuario));
             }
             catch (Exception ex) { return StatusCode(500, ex.Message); }
         }
@@ -300,68 +226,12 @@ namespace GAPPLE.Server.Controllers
         }
 
         /// <summary>
-        /// El administrador puede ver cualquier lista. Un vendedor, solo las que tiene asignadas para algun cliente
-        /// del que siga siendo vendedor.
+        /// El administrador puede ver cualquier lista. Un vendedor, solo la de algun cliente de su cartera (la vinculada a la
+        /// lista de Tango del cliente).
         /// </summary>
-        private bool PuedeVerLista(int idUsuario, int idListaPrecio)
-        {
-            var administradores = IdsAdministradores();
-            if (administradores.Contains(idUsuario))
-                return true;
-
-            DA_ListasPrecio da = new(DefaultConnectionString);
-            using DataTable dt = da.ObtenerAsignaciones(null, idUsuario);
-            return Vigentes(dt, administradores).Any(r => Convert.ToInt32(r["IdListaPrecio"]) == idListaPrecio);
-        }
-
-        /// <summary>Usuarios con perfil administrador: son vendedores de todos los clientes.</summary>
-        private HashSet<int> IdsAdministradores()
-        {
-            DA_Seguridad daS = new(DefaultConnectionString);
-            using DataTable dt = daS.GetUsuarios(null, null, null, PERFIL_ADMINISTRADOR, null);
-            return dt.Rows.Cast<DataRow>()
-                .Where(r => Convert.ToInt32(r["IdPerfil"]) == PERFIL_ADMINISTRADOR)
-                .Select(r => Convert.ToInt32(r["IdUsuario"]))
-                .ToHashSet();
-        }
-
-        /// <summary>
-        /// Descarta las asignaciones de vendedores que ya no estan asignados al cliente. Las de administradores siempre valen.
-        /// </summary>
-        private static IEnumerable<DataRow> Vigentes(DataTable dt, HashSet<int> administradores) =>
-            dt.Rows.Cast<DataRow>().Where(r => Convert.ToBoolean(r["VendedorAsignado"])
-                                               || administradores.Contains(Convert.ToInt32(r["IdUsuario"])));
-
-        private List<ListaPrecioClienteVendedor> MapearAsignaciones(IEnumerable<DataRow> rows, bool conNombreVendedor)
-        {
-            var filas = rows.ToList();
-            var vendedores = new Dictionary<int, string>();
-            if (conNombreVendedor && filas.Count > 0)
-            {
-                DA_Seguridad daS = new(DefaultConnectionString);
-                foreach (DataRow row in daS.GetUsuarios(null, null, null, null, null).Rows)
-                    vendedores[Convert.ToInt32(row["IdUsuario"])] = row["ApellidoYNombre"].ToString();
-            }
-
-            List<ListaPrecioClienteVendedor> lista = new();
-            foreach (DataRow row in filas)
-            {
-                int idUsuario = Convert.ToInt32(row["IdUsuario"]);
-                lista.Add(new ListaPrecioClienteVendedor
-                {
-                    IdCliente = Convert.ToInt32(row["IdCliente"]),
-                    CodigoCliente = row["CodigoCliente"].ToString(),
-                    RazonSocial = row["RazonSocial"].ToString(),
-                    IdUsuario = idUsuario,
-                    ApellidoYNombre = vendedores.GetValueOrDefault(idUsuario),
-                    IdListaPrecio = Convert.ToInt32(row["IdListaPrecio"]),
-                    NombreLista = row["NombreLista"].ToString(),
-                    VigenciaDesde = row["VigenciaDesde"] == DBNull.Value ? null : Convert.ToDateTime(row["VigenciaDesde"]),
-                    Automatica = Convert.ToBoolean(row["Automatica"])
-                });
-            }
-            return lista;
-        }
+        private bool PuedeVerLista(int idUsuario, int idListaPrecio) =>
+            CarteraClientes.EsAdministrador(DefaultConnectionString, idUsuario)
+            || CarteraClientes.Obtener(DefaultConnectionString, idUsuario).Any(c => c.IdListaPrecio == idListaPrecio);
 
         private static string Texto(object valor) => valor == DBNull.Value ? null : valor.ToString();
         private static decimal? Decimal(object valor) => valor == DBNull.Value ? null : Convert.ToDecimal(valor);

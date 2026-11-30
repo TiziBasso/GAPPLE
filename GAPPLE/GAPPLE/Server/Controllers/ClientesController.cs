@@ -48,6 +48,31 @@ namespace GAPPLE.Server.Controllers
             return lst;
         }
 
+        /// <summary>
+        /// Clientes de la pantalla Clientes según la "Asignación de vendedores por cliente" (VendedoresPorCliente):
+        /// el administrador (perfil 1) ve todos; un vendedor, solo los que tiene asignados.
+        /// </summary>
+        [HttpGet("cartera")]
+        public IActionResult GetCartera(int idUsuario)
+        {
+            try
+            {
+                var administradores = IdsAdministradores();
+                if (administradores.Contains(idUsuario))
+                    return Ok(GetClientes(idUsuario: idUsuario));
+
+                var asignados = ClientesAsignados(idUsuario);
+                if (asignados.Count == 0)
+                    return Ok(new List<Cliente>());
+
+                var clientes = GetClientes(idUsuario: UsuarioConTodosLosClientes(idUsuario, administradores))
+                    .Where(c => c.IdCliente != null && asignados.Contains(c.IdCliente.Value))
+                    .ToList();
+                return Ok(clientes);
+            }
+            catch (Exception ex) { return StatusCode(500, ex.Message); }
+        }
+
         [HttpPost]
         public IActionResult PostClienteEspecial(Cliente cliente)
         {
@@ -76,8 +101,8 @@ namespace GAPPLE.Server.Controllers
         /// <summary>
         /// Descarga en Excel la lista de precios vigente del cliente, con los mismos datos que se ven en la carga de pedidos
         /// (linea, familia, codigo, sinonimo, descripcion, precio y bonificacion del cliente por articulo).
-        /// Se valida en el server que el usuario tenga el permiso y que el cliente este en su cartera
-        /// (prc_get_Clientes ya filtra por los vendedores del usuario).
+        /// Se valida en el server que el usuario tenga el permiso y que el cliente este en su cartera, igual que la pantalla
+        /// Clientes: asignado al usuario en VendedoresPorCliente, o el usuario es administrador.
         /// </summary>
         [HttpGet("{idCliente:int}/listaprecios")]
         public IActionResult GetListaPrecios(int idCliente, int idUsuario)
@@ -85,8 +110,12 @@ namespace GAPPLE.Server.Controllers
             if (!TienePermiso(idUsuario, Permisos.Menu.Clientes, Permisos.DescargarListaPrecios))
                 return StatusCode(StatusCodes.Status403Forbidden);
 
+            var administradores = IdsAdministradores();
+            if (!administradores.Contains(idUsuario) && !ClientesAsignados(idUsuario).Contains(idCliente))
+                return StatusCode(StatusCodes.Status403Forbidden);
+
             DA_Clientes daC = new(Configuration.GetConnectionString("DefaultConnection"));
-            DataTable dtCliente = daC.ObtenerClientes(idCliente, null, null, null, null, idUsuario);
+            DataTable dtCliente = daC.ObtenerClientes(idCliente, null, null, null, null, UsuarioConTodosLosClientes(idUsuario, administradores));
             if (dtCliente.Rows.Count == 0)
                 return StatusCode(StatusCodes.Status403Forbidden);
 
@@ -137,6 +166,26 @@ namespace GAPPLE.Server.Controllers
             file.FileDownloadName = $"ListaPrecios_{codCliente}_{codLista}.xlsx";
             return file;
         }
+
+        /// <summary>Usuarios con perfil administrador: ven todos los clientes.</summary>
+        private HashSet<int> IdsAdministradores() =>
+            CarteraClientes.IdsAdministradores(Configuration.GetConnectionString("DefaultConnection"));
+
+        /// <summary>Clientes asignados al usuario en "Asignación de vendedores por cliente" (VendedoresPorCliente).</summary>
+        private HashSet<int> ClientesAsignados(int idUsuario)
+        {
+            DA_VendedoresPorCliente da = new(Configuration.GetConnectionString("DefaultConnection"));
+            using DataTable dt = da.ObtenerClientesPorVendedor(idUsuario);
+            return dt.Rows.Cast<DataRow>().Select(r => Convert.ToInt32(r["IdCliente"])).ToHashSet();
+        }
+
+        /// <summary>
+        /// Usuario con el que se consulta prc_get_Clientes para traer los datos de los clientes. Ese SP recibe el usuario y
+        /// puede filtrar por otro criterio (vendedores de Tango del usuario); la cartera la define VendedoresPorCliente, así
+        /// que para un vendedor se consulta con un administrador (que ve todos) y después se filtra por su asignación.
+        /// </summary>
+        private static int UsuarioConTodosLosClientes(int idUsuario, HashSet<int> administradores) =>
+            administradores.Contains(idUsuario) || administradores.Count == 0 ? idUsuario : administradores.Min();
 
         private bool TienePermiso(int idUsuario, string nombrePagina, string permiso)
         {

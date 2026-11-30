@@ -1,7 +1,6 @@
 @page "/clientes/vendedores"
 
 @inject SeguridadService SeguridadService
-@inject ClientesService ClientesService
 @inject VendedoresPorClienteService VendedoresPorClienteService
 @inject RadzenDialogService RadzenDialogService
 
@@ -80,7 +79,7 @@
                                         <RadzenDataGridColumn Property="@nameof(Usuario.NombreUsuario)" Title="Usuario" Width="120px" />
                                         <RadzenDataGridColumn Width="60px" Filterable="false" Sortable="false" TextAlign="TextAlign.Center">
                                             <Template Context="u">
-                                                @if (!vendedoresAsignados.Any(v => v.IdUsuario == u.IdUsuario))
+                                                @if (!idsVendedores.Contains(u.IdUsuario))
                                                 {
                                                     <RadzenButton Icon="add" ButtonStyle="ButtonStyle.Success" Variant="Variant.Flat"
                                                                   Size="ButtonSize.ExtraSmall" Click="@(() => AgregarVendedor(u))"
@@ -172,7 +171,7 @@
                                         <RadzenDataGridColumn Property="@nameof(Cliente.CodigoCliente)" Title="Código" Width="90px" />
                                         <RadzenDataGridColumn Width="60px" Filterable="false" Sortable="false" TextAlign="TextAlign.Center">
                                             <Template Context="c">
-                                                @if (!clientesAsignados.Any(x => x.IdCliente == c.IdCliente))
+                                                @if (!idsClientes.Contains(c.IdCliente!.Value))
                                                 {
                                                     <RadzenButton Icon="add" ButtonStyle="ButtonStyle.Success" Variant="Variant.Flat"
                                                                   Size="ButtonSize.ExtraSmall" Click="@(() => AgregarCliente(c))"
@@ -209,8 +208,13 @@ else
     protected override async Task OnInitializedAsync()
     {
         await SeguridadService.ValidatePageAccess();
-        clientes = await ClientesService.GetClientes() ?? new();
-        todosLosUsuarios = await SeguridadService.GetUsuarios(null, null, null, false, false) ?? new();
+        // Clientes con la consulta liviana (código y razón social): prc_get_Clientes trae todos los datos de Tango de cada
+        // cliente y era lo que hacía lenta la pantalla. Se pide en paralelo con los usuarios.
+        var clientesTask = VendedoresPorClienteService.GetClientes().AsTask();
+        var usuariosTask = SeguridadService.GetUsuarios(null, null, null, false, false).AsTask();
+        await Task.WhenAll(clientesTask, usuariosTask);
+        clientes = clientesTask.Result ?? new();
+        todosLosUsuarios = usuariosTask.Result ?? new();
         idsAdminFijos = todosLosUsuarios.Where(u => u.Perfil == 1).Select(u => u.IdUsuario).ToHashSet();
         showForm = true;
     }
@@ -225,9 +229,12 @@ else
     RadzenDataGrid<VendedorPorCliente> gridAsignados;
     RadzenDataGrid<Usuario> gridUsuarios;
 
+    // Ids de los vendedores de vendedoresAsignados: se recalcula al cambiar la lista, no en cada fila de la grilla de usuarios
+    HashSet<int> idsVendedores = new();
+
     bool HayCambios => clienteSeleccionado != null && !IdsActuales.SetEquals(idsOriginales.Where(id => !idsAdminFijos.Contains(id)));
 
-    HashSet<int> IdsActuales => vendedoresAsignados.Where(v => !idsAdminFijos.Contains(v.IdUsuario)).Select(v => v.IdUsuario).ToHashSet();
+    HashSet<int> IdsActuales => idsVendedores.Where(id => !idsAdminFijos.Contains(id)).ToHashSet();
 
     async Task OnClienteChange(object value) => await CargarVendedoresAsignados();
 
@@ -236,6 +243,7 @@ else
         if (clienteSeleccionado?.IdCliente == null)
         {
             vendedoresAsignados = new();
+            idsVendedores = new();
             idsOriginales = new();
             snapshot = new();
             return;
@@ -271,10 +279,12 @@ else
         ApellidoYNombre = v.ApellidoYNombre
     };
 
+    // Solo se recarga la grilla de asignados (cambió su lista). La de todos los usuarios no cambia de datos: se vuelve a dibujar
+    // sola y los íconos salen de idsVendedores.
     async Task ReloadGrids()
     {
+        idsVendedores = vendedoresAsignados.Select(v => v.IdUsuario).ToHashSet();
         if (gridAsignados != null) await gridAsignados.Reload();
-        if (gridUsuarios != null) await gridUsuarios.Reload();
     }
 
     bool EsAdminFijo(VendedorPorCliente item) => idsAdminFijos.Contains(item.IdUsuario);
@@ -283,7 +293,7 @@ else
 
     async Task AgregarVendedor(Usuario u)
     {
-        if (vendedoresAsignados.Any(v => v.IdUsuario == u.IdUsuario))
+        if (idsVendedores.Contains(u.IdUsuario))
             return;
 
         vendedoresAsignados.Add(new VendedorPorCliente
@@ -346,9 +356,10 @@ else
     RadzenDataGrid<Cliente> gridClientesAsignados;
     RadzenDataGrid<Cliente> gridClientes;
 
-    bool HayCambiosVendedor => vendedorSeleccionado != null && !IdsClientesActuales.SetEquals(idsClientesOriginales);
+    // Ids de clientesAsignados: se recalcula al cambiar la lista, no en cada fila de la grilla de todos los clientes
+    HashSet<int> idsClientes = new();
 
-    HashSet<int> IdsClientesActuales => clientesAsignados.Select(c => c.IdCliente!.Value).ToHashSet();
+    bool HayCambiosVendedor => vendedorSeleccionado != null && !idsClientes.SetEquals(idsClientesOriginales);
 
     async Task OnVendedorChange(object value) => await CargarClientesAsignados();
 
@@ -357,6 +368,7 @@ else
         if (vendedorSeleccionado == null || idsAdminFijos.Contains(vendedorSeleccionado.IdUsuario))
         {
             clientesAsignados = new();
+            idsClientes = new();
             idsClientesOriginales = new();
             snapshotClientes = new();
             return;
@@ -370,17 +382,19 @@ else
 
     Cliente ClonarCliente(Cliente c) => new() { IdCliente = c.IdCliente, CodigoCliente = c.CodigoCliente, RazonSocial = c.RazonSocial };
 
+    // Solo se recarga la grilla de asignados. La de todos los clientes (miles de filas) no cambia de datos: recargarla en cada
+    // clic volvía a filtrar y ordenar todos los clientes. Se vuelve a dibujar sola y los íconos salen de idsClientes.
     async Task ReloadGridsVendedor()
     {
+        idsClientes = clientesAsignados.Select(c => c.IdCliente!.Value).ToHashSet();
         if (gridClientesAsignados != null) await gridClientesAsignados.Reload();
-        if (gridClientes != null) await gridClientes.Reload();
     }
 
     bool EsPendienteCliente(Cliente item) => !idsClientesOriginales.Contains(item.IdCliente!.Value);
 
     async Task AgregarCliente(Cliente c)
     {
-        if (clientesAsignados.Any(x => x.IdCliente == c.IdCliente))
+        if (idsClientes.Contains(c.IdCliente!.Value))
             return;
 
         clientesAsignados.Add(ClonarCliente(c));

@@ -13,6 +13,12 @@ namespace GAPPLE.Client.Services
 
         public VendedoresPorClienteService(HttpClient httpClient) => HttpClient = httpClient;
 
+        /// <summary>Todos los clientes, solo con código y razón social (consulta liviana para la pantalla de asignación).</summary>
+        public async ValueTask<List<Cliente>> GetClientes()
+        {
+            return await HttpClient.GetFromJsonAsync<List<Cliente>>($"{URI_BASE}/clientes") ?? new();
+        }
+
         public async ValueTask<List<VendedorPorCliente>> GetVendedoresPorCliente(int idCliente)
         {
             return await HttpClient.GetFromJsonAsync<List<VendedorPorCliente>>($"{URI_BASE}?idCliente={idCliente}") ?? new();
