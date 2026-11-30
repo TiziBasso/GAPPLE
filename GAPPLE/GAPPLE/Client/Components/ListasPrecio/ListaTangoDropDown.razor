@@ -1,0 +1,78 @@
+@* Elige la lista de precios de Tango a la que se vincula una lista importada. Las que ya estan vinculadas a otra lista
+   importada aparecen deshabilitadas (cada lista de Tango se vincula a una sola). *@
+
+<RadzenDropDown TValue="int?" Data="opciones" Value="Value" ValueChanged="OnValueChanged"
+                ValueProperty="@nameof(Opcion.Codigo)" TextProperty="@nameof(Opcion.Texto)" DisabledProperty="@nameof(Opcion.Deshabilitada)"
+                AllowClear="true" AllowFiltering="true" FilterCaseSensitivity="FilterCaseSensitivity.CaseInsensitive"
+                FilterOperator="StringFilterOperator.Contains" FilterPlaceholder="Buscar por código o nombre..."
+                Placeholder="Sin vincular" Name="@Name" Style="width:100%" />
+
+@code {
+    /// <summary>Listas de precios de Tango (OrdenesService.GetListasDePrecio).</summary>
+    [Parameter, EditorRequired] public List<ListaDePrecios> ListasTango { get; set; } = new();
+    /// <summary>Listas importadas: para saber que listas de Tango ya estan vinculadas.</summary>
+    [Parameter] public List<ListaPrecioImportada> Listas { get; set; } = new();
+    /// <summary>Lista importada que se esta editando (su propio vinculo no cuenta como ocupado). Null si es una lista nueva.</summary>
+    [Parameter] public int? IdListaPrecio { get; set; }
+    [Parameter] public int? Value { get; set; }
+    [Parameter] public EventCallback<int?> ValueChanged { get; set; }
+    [Parameter] public string Name { get; set; }
+
+    List<Opcion> opciones = new();
+
+    protected override void OnParametersSet()
+    {
+        var ocupadas = (Listas ?? new())
+            .Where(l => l.CodListaTango != null && l.IdListaPrecio != IdListaPrecio)
+            .GroupBy(l => l.CodListaTango.Value)
+            .ToDictionary(g => g.Key, g => g.First().Nombre);
+
+        opciones = (ListasTango ?? new())
+            .Select(t => (t, codigo: int.TryParse(t.CodigoTango, out int c) ? c : (int?)null))
+            .Where(x => x.codigo != null)
+            .OrderBy(x => x.codigo)
+            .Select(x => new Opcion
+            {
+                Codigo = x.codigo.Value,
+                Texto = ocupadas.TryGetValue(x.codigo.Value, out var otra)
+                    ? $"{x.codigo} · {x.t.Descripcion} (vinculada a «{otra}»)"
+                    : $"{x.codigo} · {x.t.Descripcion}",
+                Deshabilitada = ocupadas.ContainsKey(x.codigo.Value)
+            })
+            .ToList();
+    }
+
+    async Task OnValueChanged(int? value)
+    {
+        Value = value;
+        await ValueChanged.InvokeAsync(value);
+    }
+
+    /// <summary>
+    /// Propone la lista de Tango a partir del nombre de la lista o del archivo ("Lista 174 ..." -> 174), si existe y esta libre.
+    /// </summary>
+    public static int? Sugerir(List<ListaDePrecios> listasTango, List<ListaPrecioImportada> listas, int? idListaPrecio, params string[] textos)
+    {
+        foreach (var texto in textos.Where(t => !string.IsNullOrWhiteSpace(t)))
+        {
+            var match = System.Text.RegularExpressions.Regex.Match(texto, @"lista\s*(?:n[°º.]?\s*)?(\d+)",
+                System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            if (!match.Success)
+                continue;
+
+            int codigo = int.Parse(match.Groups[1].Value);
+            bool existe = listasTango?.Any(t => t.CodigoTango?.Trim() == codigo.ToString()) == true;
+            bool ocupada = listas?.Any(l => l.CodListaTango == codigo && l.IdListaPrecio != idListaPrecio) == true;
+            if (existe && !ocupada)
+                return codigo;
+        }
+        return null;
+    }
+
+    class Opcion
+    {
+        public int Codigo { get; set; }
+        public string Texto { get; set; }
+        public bool Deshabilitada { get; set; }
+    }
+}

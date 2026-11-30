@@ -51,6 +51,18 @@ namespace GAPPLE.Client.Services
             return await Response.CreateAsync(response);
         }
 
+        /// <summary>Vincula la lista con una lista de Tango, o quita el vinculo con null.</summary>
+        public async ValueTask<Response> ActualizarTango(int idListaPrecio, int? codListaTango)
+        {
+            var response = await HttpClient.PutAsJsonAsync($"{URI_BASE}/{idListaPrecio}/tango",
+                new ListaPrecioTangoRequest { CodListaTango = codListaTango, Usuario = SesionDTO.Nombre });
+
+            if (response.StatusCode == HttpStatusCode.OK)
+                return new(response.StatusCode);
+
+            return await Response.CreateAsync(response);
+        }
+
         public async ValueTask<bool> Eliminar(int idListaPrecio)
         {
             var response = await HttpClient.DeleteAsync($"{URI_BASE}/{idListaPrecio}");
@@ -83,9 +95,10 @@ namespace GAPPLE.Client.Services
         #endregion
 
         #region Asignacion por cliente y vendedor
-        public async ValueTask<List<ListaPrecioClienteVendedor>> GetPorCliente(int idCliente)
+        /// <summary>Listas automaticas del cliente (por su lista de Tango) y excepciones guardadas a mano por vendedor.</summary>
+        public async ValueTask<ListasPrecioClienteConfig> GetPorCliente(int idCliente)
         {
-            return await HttpClient.GetFromJsonAsync<List<ListaPrecioClienteVendedor>>($"{URI_BASE}/cliente?idCliente={idCliente}") ?? new();
+            return await HttpClient.GetFromJsonAsync<ListasPrecioClienteConfig>($"{URI_BASE}/cliente?idCliente={idCliente}") ?? new();
         }
 
         public async ValueTask<bool> PostPorCliente(int idCliente, List<ListasPrecioVendedor> vendedores)

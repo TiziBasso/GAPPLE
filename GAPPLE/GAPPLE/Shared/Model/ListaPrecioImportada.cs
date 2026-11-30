@@ -10,6 +10,9 @@ namespace GAPPLE.Shared.Model
         public string Nombre { get; set; }
         public DateTime? VigenciaDesde { get; set; }
         public string NombreArchivo { get; set; }
+        /// <summary>Lista de Tango vinculada (ListasDePrecios.CodLista): los clientes que la tienen reciben esta lista solos.</summary>
+        public int? CodListaTango { get; set; }
+        public string DescripcionListaTango { get; set; }
         public int CantidadArticulos { get; set; }
         public int CantidadClientes { get; set; }
         public string UsuarioActualizacion { get; set; }

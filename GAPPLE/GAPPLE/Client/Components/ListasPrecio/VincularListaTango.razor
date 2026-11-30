@@ -1,0 +1,51 @@
+@* Dialogo: cambia la lista de Tango vinculada a una lista importada, sin subir de nuevo el Excel. Cierra con true si guardo. *@
+
+@inject ListasPrecioService ListasPrecioService
+@inject DialogService DialogService
+
+<RadzenStack Orientation="Orientation.Vertical" Gap="0.75rem">
+    <RadzenText TextStyle="TextStyle.Body2" class="rz-m-0">
+        Los clientes que tienen esta lista en Tango ven «@Lista.Nombre» solos, para cada uno de sus vendedores.
+        Las excepciones cargadas a mano por cliente se mantienen.
+    </RadzenText>
+
+    <ListaTangoDropDown ListasTango="ListasTango" Listas="Listas" IdListaPrecio="Lista.IdListaPrecio" @bind-Value="codTango" />
+
+    @if (error != null)
+    {
+        <RadzenAlert AlertStyle="AlertStyle.Danger" Variant="Variant.Flat" Shade="Shade.Lighter" AllowClose="false" class="rz-m-0">@error</RadzenAlert>
+    }
+
+    <RadzenStack Orientation="Orientation.Horizontal" JustifyContent="JustifyContent.End" Gap="0.5rem">
+        <RadzenButton Icon="cancel" ButtonStyle="ButtonStyle.Danger" Text="Cancelar" Click="@(() => DialogService.Close(false))" Disabled="guardando" />
+        <RadzenButton Icon="save" ButtonStyle="ButtonStyle.Success" Text="Guardar" Click="Guardar" IsBusy="guardando"
+                      Disabled="@(codTango == Lista.CodListaTango)" />
+    </RadzenStack>
+</RadzenStack>
+
+@code {
+    [Parameter, EditorRequired] public ListaPrecioImportada Lista { get; set; }
+    [Parameter] public List<ListaPrecioImportada> Listas { get; set; } = new();
+    [Parameter] public List<ListaDePrecios> ListasTango { get; set; } = new();
+
+    int? codTango;
+    bool guardando;
+    string error;
+
+    protected override void OnInitialized() => codTango = Lista.CodListaTango;
+
+    async Task Guardar()
+    {
+        guardando = true;
+        error = null;
+        var response = await ListasPrecioService.ActualizarTango(Lista.IdListaPrecio, codTango);
+        guardando = false;
+
+        if (response.IsOk)
+            DialogService.Close(true);
+        else if (response.IsBadRequest && response.Errors != null)
+            error = string.Join(" ", response.Errors.SelectMany(x => x.Value));
+        else
+            error = "Ocurrió un error inesperado. Por favor contacte a sistemas.";
+    }
+}

@@ -14,5 +14,25 @@ namespace GAPPLE.Shared.Model
         public int IdListaPrecio { get; set; }
         public string NombreLista { get; set; }
         public DateTime? VigenciaDesde { get; set; }
+        /// <summary>True si la ve por la lista de Tango del cliente; false si se la agregaron a mano.</summary>
+        public bool Automatica { get; set; }
+    }
+
+    /// <summary>
+    /// Lo que hay guardado para un cliente en la pantalla de asignacion: las listas que le tocan solas por su lista de Tango
+    /// y las excepciones cargadas a mano por vendedor.
+    /// </summary>
+    public class ListasPrecioClienteConfig
+    {
+        public List<int> IdListasAutomaticas { get; set; } = new();
+        public List<ListaPrecioExcepcion> Excepciones { get; set; } = new();
+    }
+
+    /// <summary>Excluida = false: lista agregada a mano. Excluida = true: lista automatica que se le quito a ese vendedor.</summary>
+    public class ListaPrecioExcepcion
+    {
+        public int IdUsuario { get; set; }
+        public int IdListaPrecio { get; set; }
+        public bool Excluida { get; set; }
     }
 }

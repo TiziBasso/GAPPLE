@@ -45,6 +45,16 @@
             <RadzenDataGridColumn Property="@nameof(ListaPrecioClienteVendedor.VigenciaDesde)" Title="Vigente desde" Width="120px" Filterable="false">
                 <Template Context="item">@item.VigenciaDesde?.ToString("dd/MM/yyyy")</Template>
             </RadzenDataGridColumn>
+            <RadzenDataGridColumn Property="@nameof(ListaPrecioClienteVendedor.Automatica)" Title="Origen" Width="110px" Filterable="false">
+                <Template Context="item">
+                    @if (item.IdCliente != 0)
+                    {
+                        <span title="@(item.Automatica ? "Por la lista de precios del cliente en Tango" : "Asignada a mano para este cliente")">
+                            @(item.Automatica ? "Por Tango" : "Asignada")
+                        </span>
+                    }
+                </Template>
+            </RadzenDataGridColumn>
             <RadzenDataGridColumn Width="50px" Filterable="false" Sortable="false" TextAlign="TextAlign.Center">
                 <Template Context="item">
                     <RadzenButton Icon="download" ButtonStyle="ButtonStyle.Success" Variant="Variant.Flat" Size="ButtonSize.ExtraSmall"

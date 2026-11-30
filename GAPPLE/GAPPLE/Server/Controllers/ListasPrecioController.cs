@@ -45,6 +45,8 @@ namespace GAPPLE.Server.Controllers
                         Nombre = row["Nombre"].ToString(),
                         VigenciaDesde = row["VigenciaDesde"] == DBNull.Value ? null : Convert.ToDateTime(row["VigenciaDesde"]),
                         NombreArchivo = row["NombreArchivo"].ToString(),
+                        CodListaTango = row["CodListaTango"] == DBNull.Value ? null : Convert.ToInt32(row["CodListaTango"]),
+                        DescripcionListaTango = Texto(row["DescripcionListaTango"]),
                         CantidadArticulos = Convert.ToInt32(row["CantidadArticulos"]),
                         CantidadClientes = Convert.ToInt32(row["CantidadClientes"]),
                         UsuarioActualizacion = row["UsuarioActualizacion"].ToString(),
@@ -94,6 +96,28 @@ namespace GAPPLE.Server.Controllers
             {
                 // Validaciones del SP (nombre repetido, lista inexistente)
                 ModelState.AddModelError("Lista", ex.Message);
+                return BadRequest(ModelState);
+            }
+            catch (Exception ex) { return StatusCode(500, ex.Message); }
+        }
+
+        /// <summary>
+        /// Vincula la lista con una lista de Tango, o quita el vinculo (CodListaTango null), sin subir de nuevo el Excel.
+        /// Los clientes con esa lista de Tango pasan a verla solos para todos sus vendedores.
+        /// </summary>
+        [HttpPut("{idListaPrecio:int}/tango")]
+        public IActionResult PutTango(int idListaPrecio, ListaPrecioTangoRequest request)
+        {
+            try
+            {
+                DA_ListasPrecio da = new(DefaultConnectionString);
+                da.ActualizarTango(idListaPrecio, request?.CodListaTango, request?.Usuario);
+                return Ok();
+            }
+            catch (SqlException ex) when (ex.Number == 50000)
+            {
+                // Validaciones del SP (lista de Tango inexistente o ya vinculada a otra lista)
+                ModelState.AddModelError("Tango", ex.Message);
                 return BadRequest(ModelState);
             }
             catch (Exception ex) { return StatusCode(500, ex.Message); }
@@ -167,19 +191,35 @@ namespace GAPPLE.Server.Controllers
         #endregion
 
         #region Asignacion por cliente y vendedor
-        /// <summary>Todas las listas asignadas a un cliente, de todos sus vendedores (pantalla de carga).</summary>
+        /// <summary>
+        /// Pantalla de carga: las listas que le tocan al cliente por su lista de Tango y las excepciones guardadas a mano
+        /// para cada vendedor.
+        /// </summary>
         [HttpGet("cliente")]
         public IActionResult GetPorCliente(int idCliente)
         {
             try
             {
                 DA_ListasPrecio da = new(DefaultConnectionString);
-                using DataTable dt = da.ObtenerAsignaciones(idCliente, null);
-                return Ok(MapearAsignaciones(dt.Rows.Cast<DataRow>(), conNombreVendedor: true));
+                using DataSet ds = da.ObtenerConfigCliente(idCliente);
+                return Ok(new ListasPrecioClienteConfig
+                {
+                    Excepciones = ds.Tables[0].Rows.Cast<DataRow>().Select(r => new ListaPrecioExcepcion
+                    {
+                        IdUsuario = Convert.ToInt32(r["IdUsuario"]),
+                        IdListaPrecio = Convert.ToInt32(r["IdListaPrecio"]),
+                        Excluida = Convert.ToBoolean(r["Excluida"])
+                    }).ToList(),
+                    IdListasAutomaticas = ds.Tables[1].Rows.Cast<DataRow>().Select(r => Convert.ToInt32(r["IdListaPrecio"])).ToList()
+                });
             }
             catch (Exception ex) { return StatusCode(500, ex.Message); }
         }
 
+        /// <summary>
+        /// Guarda lo que tiene que ver cada vendedor del cliente. Las listas automaticas se vuelven a leer aca (no se confia en
+        /// lo que mande el navegador) y solo se guarda la diferencia con ellas.
+        /// </summary>
         [HttpPost("cliente")]
         public IActionResult PostPorCliente(ListasPrecioClienteRequest request)
         {
@@ -189,7 +229,9 @@ namespace GAPPLE.Server.Controllers
                     return BadRequest("Debe indicar el cliente");
 
                 DA_ListasPrecio da = new(DefaultConnectionString);
-                da.PersistirAsignaciones(request);
+                using DataSet ds = da.ObtenerConfigCliente(request.IdCliente);
+                var automaticas = ds.Tables[1].Rows.Cast<DataRow>().Select(r => Convert.ToInt32(r["IdListaPrecio"])).ToHashSet();
+                da.PersistirAsignaciones(request, automaticas);
                 return Ok();
             }
             catch (Exception ex) { return StatusCode(500, ex.Message); }
@@ -314,7 +356,8 @@ namespace GAPPLE.Server.Controllers
                     ApellidoYNombre = vendedores.GetValueOrDefault(idUsuario),
                     IdListaPrecio = Convert.ToInt32(row["IdListaPrecio"]),
                     NombreLista = row["NombreLista"].ToString(),
-                    VigenciaDesde = row["VigenciaDesde"] == DBNull.Value ? null : Convert.ToDateTime(row["VigenciaDesde"])
+                    VigenciaDesde = row["VigenciaDesde"] == DBNull.Value ? null : Convert.ToDateTime(row["VigenciaDesde"]),
+                    Automatica = Convert.ToBoolean(row["Automatica"])
                 });
             }
             return lista;

@@ -82,12 +82,30 @@ namespace GAPPLE.Server.Data
             cmd.Parameters.Add("@pVigenciaDesde", SqlDbType.Date).Value = Valor(request.VigenciaDesde?.Date);
             cmd.Parameters.AddWithValue("@pNombreArchivo", Valor(request.NombreArchivo));
             cmd.Parameters.Add("@pArchivo", SqlDbType.VarBinary, -1).Value = Valor(request.Archivo);
+            cmd.Parameters.Add("@pCodListaTango", SqlDbType.Int).Value = Valor(request.CodListaTango);
             cmd.Parameters.AddWithValue("@pUsuario", Valor(request.Usuario));
             var pDetalle = cmd.Parameters.AddWithValue("@pDetalle", detalle);
             pDetalle.SqlDbType = SqlDbType.Structured;
             pDetalle.TypeName = "dbo.tt_ListaPrecioImportadaDetalle";
             cnn.Open();
             return Convert.ToInt32(cmd.ExecuteScalar());
+        }
+
+        /// <summary>
+        /// Cambia solo el vinculo con la lista de Tango (null lo quita). Si la lista de Tango no existe o ya esta vinculada a otra
+        /// lista el SP falla con un error 50000.
+        /// </summary>
+        public void ActualizarTango(int idListaPrecio, int? codListaTango, string usuario)
+        {
+            using SqlConnection cnn = new(ConnectionString);
+            SqlCommand cmd = cnn.CreateCommand();
+            cmd.CommandType = CommandType.StoredProcedure;
+            cmd.CommandText = "prc_upd_ListaPrecioImportadaTango";
+            cmd.Parameters.AddWithValue("@pIdListaPrecio", idListaPrecio);
+            cmd.Parameters.Add("@pCodListaTango", SqlDbType.Int).Value = Valor(codListaTango);
+            cmd.Parameters.AddWithValue("@pUsuario", Valor(usuario));
+            cnn.Open();
+            cmd.ExecuteNonQuery();
         }
 
         /// <summary>Borra la lista con sus precios y sus asignaciones a clientes.</summary>
@@ -105,8 +123,9 @@ namespace GAPPLE.Server.Data
 
         #region Asignacion por cliente y vendedor
         /// <summary>
-        /// Listas asignadas por cliente y vendedor. La columna VendedorAsignado indica si el usuario sigue asignado al cliente
-        /// en VendedoresPorCliente (los administradores no figuran ahi).
+        /// Listas que ve cada vendedor para cada cliente: las automaticas (por la lista de Tango del cliente) mas las agregadas a mano,
+        /// menos las excluidas a mano. La columna Automatica indica de donde sale cada una, y VendedorAsignado si el usuario
+        /// sigue asignado al cliente en VendedoresPorCliente (los administradores no figuran ahi).
         /// </summary>
         public DataTable ObtenerAsignaciones(int? idCliente, int? idUsuario)
         {
@@ -122,9 +141,26 @@ namespace GAPPLE.Server.Data
         }
 
         /// <summary>
-        /// Reemplaza en una transaccion todas las listas asignadas al cliente por las del request.
+        /// Tablas: [0] excepciones guardadas a mano (IdUsuario, IdListaPrecio, Excluida);
+        /// [1] listas automaticas del cliente por su lista de Tango (IdListaPrecio).
         /// </summary>
-        public void PersistirAsignaciones(ListasPrecioClienteRequest request)
+        public DataSet ObtenerConfigCliente(int idCliente)
+        {
+            DataSet ds = new();
+            using SqlConnection cnn = new(ConnectionString);
+            SqlCommand cmd = cnn.CreateCommand();
+            cmd.CommandType = CommandType.StoredProcedure;
+            cmd.CommandText = "prc_get_ListasPrecioConfigCliente";
+            cmd.Parameters.AddWithValue("@pIdCliente", idCliente);
+            new SqlDataAdapter(cmd).Fill(ds);
+            return ds;
+        }
+
+        /// <summary>
+        /// Reemplaza en una transaccion todas las excepciones del cliente. Por cada vendedor del request guarda la diferencia
+        /// entre lo que tiene que ver y las listas automaticas del cliente: las de mas como agregadas, las que faltan como excluidas.
+        /// </summary>
+        public void PersistirAsignaciones(ListasPrecioClienteRequest request, ICollection<int> idListasAutomaticas)
         {
             using SqlConnection cnn = new(ConnectionString);
             cnn.Open();
@@ -140,7 +176,11 @@ namespace GAPPLE.Server.Data
 
                 foreach (var vendedor in request.Vendedores)
                 {
-                    foreach (int idLista in vendedor.IdListas.Distinct())
+                    var elegidas = vendedor.IdListas.ToHashSet();
+                    var agregadas = elegidas.Where(id => !idListasAutomaticas.Contains(id)).Select(id => (id, excluida: false));
+                    var excluidas = idListasAutomaticas.Where(id => !elegidas.Contains(id)).Select(id => (id, excluida: true));
+
+                    foreach (var (idLista, excluida) in agregadas.Concat(excluidas))
                     {
                         SqlCommand ins = cnn.CreateCommand();
                         ins.Transaction = tran;
@@ -149,6 +189,7 @@ namespace GAPPLE.Server.Data
                         ins.Parameters.AddWithValue("@pIdCliente", request.IdCliente);
                         ins.Parameters.AddWithValue("@pIdUsuario", vendedor.IdUsuario);
                         ins.Parameters.AddWithValue("@pIdListaPrecio", idLista);
+                        ins.Parameters.AddWithValue("@pExcluida", excluida);
                         ins.Parameters.AddWithValue("@pAltaUsuario", Valor(request.Usuario));
                         ins.ExecuteNonQuery();
                     }
