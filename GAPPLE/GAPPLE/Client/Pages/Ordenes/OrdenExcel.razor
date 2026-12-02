@@ -301,13 +301,14 @@
                             <NumberInput TValue="decimal" @bind-Value="data.DescuentoTotal"
                                          OnChange="@(_ => OnDescuentoChange(data))"
                                          OnKeyDown="OnGridKeyDown"
+                                         FormatString="{0:N2}"
                                          Class="rz-textbox-grid editable-cell"
                                          Style="width:100%; height:20px;"
                                          arrowKeyBlocker />
                         }
                         else
                         {
-                            @data.DescuentoTotal
+                            @data.DescuentoTotal.ToString("N2")
                         }
                     </Template>
                 </RadzenDataGridColumn>
@@ -391,6 +392,18 @@ else
     List<int> ofertasSeleccionadas = new();
     List<int> ofertasEspecialesSeleccionadas = new();
     Dictionary<string, List<Oferta>> codigosEnOfertas = new();
+    // SCRUM-172: bonificaciones por artículo del cliente (Tango), igual que la carga por Excel
+    List<ArticulosPorCliente> articulosPorCliente = [];
+
+    async Task CargarArticulosPorCliente()
+    {
+        articulosPorCliente = string.IsNullOrEmpty(orden.CodCliente)
+            ? []
+            : await ClientesService.GetArticulosPorCliente(orden.CodCliente) ?? [];
+    }
+
+    decimal DescuentoClienteDe(string codigoProducto) =>
+        articulosPorCliente.Find(x => x.CodProducto == codigoProducto)?.Descuento ?? 0;
 
     protected override async Task OnInitializedAsync()
     {
@@ -439,6 +452,7 @@ else
         orden.Factura = !orden.Presupuesto;
 
         sucursalesPorClientes = await ClientesService.GetSucursalesPorCliente(orden.CodCliente);
+        await CargarArticulosPorCliente();
         if (sucursalesPorClientes.Count == 0)
         {
             unico = true;
@@ -689,7 +703,8 @@ else
     {
         RadzenDialogService.OpenBusyWithLoader("Cargando...");
         sucursalesPorClientes = await ClientesService.GetSucursalesPorCliente(orden.CodCliente);
-        var index = clientes.FindIndex(x => x.CodigoCliente == orden.CodCliente);
+        await CargarArticulosPorCliente();
+        var index =clientes.FindIndex(x => x.CodigoCliente == orden.CodCliente);
         orden.CodListaPrecio = clientes[index].CodListaPrecioDefault!;
         orden.CondicionVenta = clientes[index].CondVentaDefault;
         orden.Zona = clientes[index].ZonaDefault;
@@ -845,7 +860,7 @@ else
             fila.Descripcion = producto.Descripcion;
             fila.Linea = producto.Linea;
             fila.Precio = producto.Precio;
-            fila.DescuentoCliente = producto.DescuentoCliente;
+            fila.DescuentoCliente = DescuentoClienteDe(producto.CodigoProducto);
             fila.CodComplemento = producto.CodComplemento;
 
             await AgregarComplementoSiCorresponde(fila);
@@ -885,7 +900,7 @@ else
                     Descripcion = producto.Descripcion,
                     Linea = producto.Linea,
                     Precio = producto.Precio,
-                    DescuentoCliente = producto.DescuentoCliente,
+                    DescuentoCliente = DescuentoClienteDe(producto.CodigoProducto),
                     CodComplemento = producto.CodComplemento,
                     CantidadSeleccionada = 1
                 };
