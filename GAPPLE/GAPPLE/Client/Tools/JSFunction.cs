@@ -27,6 +27,7 @@ namespace GAPPLE.Client.Tools
         public async ValueTask FocusInput(string id) => await js.InvokeVoidAsync("focusInput", id);
         public async ValueTask OnClickById(string id) => await js.InvokeVoidAsync("onClickbyId", id);
         public async ValueTask InputFocusAndSelect(string id) => await js.InvokeVoidAsync("focusAndSelectInput", id);
+        public async ValueTask ScrollIntoView(string selector) => await js.InvokeVoidAsync("scrollIntoViewSelector", selector);
         public async ValueTask Open(string uri) => await js.InvokeVoidAsync("open", uri, "_blank");
         public async ValueTask Imprimir(string componentId, object dotNetObjectReference) => await js.InvokeVoidAsync("Imprimir", componentId, dotNetObjectReference);
         public async ValueTask AddStyleToClass(string className, string style, int index) => await js.InvokeVoidAsync("AddStyleToClass", className, style, index);

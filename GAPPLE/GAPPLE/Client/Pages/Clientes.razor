@@ -14,7 +14,7 @@
     <RadzenText Text="Clientes" TextStyle="TextStyle.DisplayH4" TextAlign="TextAlign.Center" />
 
     <RadzenDataGrid @ref="grilla" Data="clientes" AllowFiltering="true" AllowVirtualization="true" Density=Density.Compact
-                    FilterCaseSensitivity="FilterCaseSensitivity.CaseInsensitive" FilterMode="FilterMode.Simple" EmptyText="No hay registros"
+                    FilterCaseSensitivity="FilterCaseSensitivity.CaseInsensitive" FilterMode="FilterMode.Simple" EmptyText="@(errorCarga ? "No se pudo cargar la cartera de clientes" : "No hay clientes en tu cartera")"
                     ShowEmptyMessage="true" IsLoading="isBusy" Style="height: 82vh;">
         <HeaderTemplate>
             <RadzenButton ButtonStyle="ButtonStyle.Secondary" Text="Agregar cliente" Click="AgregarCliente" />
@@ -23,7 +23,7 @@
             <RadzenDataGridColumn Property="@nameof(Cliente.CodigoCliente)" Title="Código" TextAlign="TextAlign.Right" Width="90px" />
             <RadzenDataGridColumn Property="@nameof(Cliente.RazonSocial)" Title="Razón Social" TextAlign="TextAlign.Left" Width="200px" />
             <RadzenDataGridColumn Property="@nameof(Cliente.Observaciones)" Title="Nota" TextAlign="TextAlign.Left" Width="400px" Filterable="false" />
-            <RadzenDataGridColumn TextAlign="TextAlign.Center" Width="@(permisoDescargarListaPrecios ? "60px" : "40px")" Filterable="false">
+            <RadzenDataGridColumn TextAlign="TextAlign.Center" Width="@(permisoDescargarListaPrecios ? "110px" : "80px")" Filterable="false">
                 <Template>
                     <RadzenButton Icon="info" ButtonStyle="ButtonStyle.Info" Variant="Variant.Flat" Size="ButtonSize.ExtraSmall"
                                   Click="@(() => Ver(context))" @onclick:stopPropagation="true" />
@@ -50,22 +50,62 @@ else
     RadzenDataGrid<Cliente> grilla;
     RadzenDropDown<Opcion> dropdown;
     bool? opcion;
-    bool showForm, isBusy, permisoDescargarListaPrecios;
+    bool showForm, isBusy, permisoDescargarListaPrecios, errorCarga;
 
     protected override async Task OnInitializedAsync()
     {
         await SeguridadService.ValidatePageAccess();
         var permisos = await SeguridadService.GetPermisos(GAPPLE.Shared.Helpers.Permisos.Menu.Clientes);
         permisoDescargarListaPrecios = permisos.Contains(GAPPLE.Shared.Helpers.Permisos.DescargarListaPrecios);
-        clientes = await ClientesService.GetCartera() ?? new();
+        await CargarCartera();
         showForm = true;
+    }
+
+    /// <summary>
+    /// Carga la cartera. Si falla, conserva lo que ya estaba en la grilla y avisa: no se muestra una grilla vacía como si el
+    /// vendedor no tuviera clientes.
+    /// </summary>
+    async Task CargarCartera()
+    {
+        List<Cliente> cartera = null;
+        try
+        {
+            cartera = await ClientesService.GetCartera();
+        }
+        catch (HttpRequestException) { }
+
+        errorCarga = cartera == null;
+        if (errorCarga)
+            RadzenDialogService.NotifyInternalServerError();
+        else
+            clientes = cartera;
+
+        if (grilla != null)
+            await grilla.Reload();
     }
 
     async Task DescargarListaPrecios(Cliente cliente)
     {
+        Response response;
         RadzenDialogService.OpenBusy("Generando lista de precios...");
-        var response = await ClientesService.GetListaPrecios((int)cliente.IdCliente!);
-        RadzenDialogService.CloseDialog();
+        try
+        {
+            response = await ClientesService.GetListaPrecios((int)cliente.IdCliente!);
+        }
+        catch (HttpRequestException)
+        {
+            response = null;
+        }
+        finally
+        {
+            RadzenDialogService.CloseDialog();
+        }
+
+        if (response == null)
+        {
+            await RadzenDialogService.ShowAlertAsync(MensajesHelper.HttpRequestException, MensajesHelper.Title);
+            return;
+        }
 
         if (response.IsOk)
             await JSFunction.DownloadFile(response.DataBytes, $"ListaPrecios_{cliente.CodigoCliente}_{cliente.CodListaPrecioDefault}.xlsx");
@@ -80,8 +120,7 @@ else
         isBusy = true;
         await DialogService.OpenAsync<ClienteAdd>($"Agregar cliente ", null, new() { Width = "60vw", Height = "50vh" });
         opcion = true;
-        clientes = await ClientesService.GetCartera() ?? new();
-        await grilla.Reload();
+        await CargarCartera();
         isBusy = false;
     }
 
@@ -90,8 +129,7 @@ else
         isBusy = true;
         await DialogService.OpenAsync<ClienteAdd>($"Modificar a cliente especial", new() { { "Cliente", cliente } }, new() { Width = "40vw", Height = "46vh" });
         opcion = true;
-        clientes = await ClientesService.GetCartera() ?? new();
-        await grilla.Reload();
+        await CargarCartera();
         isBusy = false;
     }
 
@@ -105,8 +143,7 @@ else
     public async Task OnChange(bool? opcion)
     {
         isBusy = true;
-        clientes = await ClientesService.GetCartera() ?? new();
-        await grilla.Reload();
+        await CargarCartera();
         isBusy = false;
     }
 }

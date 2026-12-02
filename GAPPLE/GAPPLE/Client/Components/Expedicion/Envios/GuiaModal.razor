@@ -1,17 +1,47 @@
-@* Guía de remisión (SCRUM-164 / 165): trae precargado lo que se cargó en las etiquetas (bultos, transporte y dirección),
-   sigue siendo editable, muestra la factura de Tango (valor declarado) con re-sincronización manual y se imprime en A4.
-   Cierra con un ResultadoEnvioModal (o null si se cancela). Dentro del modal no se abren diálogos de "Cargando": al
-   cerrarse completarían la tarea del modal. *@
+@* Guía de remisión (SCRUM-164 / 165). Dos modos:
+   - Nueva (parámetro Ordenes): una o varias órdenes facturadas de un mismo cliente. Se revisan / completan los datos
+     de cada una (transporte, dirección, bultos y kg), se ve la vista previa y se genera la guía (toma número) y se imprime.
+     Los pedidos que viajan en la caja de otro van siempre junto con él y toman sus datos (no tienen bultos ni kg propios).
+     La tabla dice qué le falta a cada pedido y los kg se cargan solo ahí (el formulario del pedido no los repite); avisa si la guía junta transportes distintos o
+     lleva pedidos sin factura.
+   - Existente (parámetro Guia): se reimprime o se anula (sus órdenes quedan libres para otra guía).
+   La impresión se registra solo si se confirma que salió bien (el navegador no avisa si se canceló).
+   Cierra con un ResultadoGuiaModal si cambió algo (la pantalla lo notifica y refresca la grilla) o null. El título no
+   tiene X: se cierra solo con los botones, que devuelven el resultado correcto. Dentro del modal no se abren diálogos de
+   "Cargando": al cerrarse completarían la tarea del modal. *@
 
 @inject ExpedicionEnviosService ExpedicionEnviosService
 @inject DialogService DialogService
 @inject IJSFunction JSFunction
 
 @* Paso actual *@
-<div style="font-size:0.75rem;color:var(--rz-text-secondary-color);margin-bottom:10px;">
-    @if (!vistaPrevia)
+<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;min-height:26px;font-size:0.75rem;color:var(--rz-text-secondary-color);margin-bottom:8px;">
+    @if (guia != null)
     {
-        <span>Paso 1 de 2 · <strong style="color:var(--rz-text-title-color)">Datos de la guía</strong></span>
+        <span>
+            Guía <strong style="color:var(--rz-text-title-color)">N° @guia.NumeroTexto</strong> del @guia.Fecha.ToString("dd/MM/yyyy") ·
+            @ordenes.Count @(ordenes.Count == 1 ? "pedido" : "pedidos") ·
+            @(guia.Impresa ? $"impresa {guia.Impresiones} {(guia.Impresiones == 1 ? "vez" : "veces")}, la última por {guia.ImpresionUsuario} el {guia.ImpresionFecha:dd/MM/yyyy HH:mm}" : "todavía no se registró la impresión")
+        </span>
+    }
+    else if (!vistaPrevia)
+    {
+        <span>
+            Paso 1 de 2 · <strong style="color:var(--rz-text-title-color)">Pedidos de la guía</strong> (@ordenes.Count)
+            @if (Incompletos > 0)
+            {
+                <span style="color:var(--rz-warning-darker);font-weight:600;"> · @Incompletos @(Incompletos == 1 ? "incompleto" : "incompletos")</span>
+            }
+            else
+            {
+                <span style="color:var(--rz-success-darker);font-weight:600;"> · todos completos</span>
+            }
+        </span>
+        @if (Incompletos > 0)
+        {
+            <RadzenButton Text="Siguiente incompleto" Icon="skip_next" ButtonStyle="ButtonStyle.Warning" Variant="Variant.Outlined" Size="ButtonSize.ExtraSmall"
+                          Click="SiguienteIncompleto" Disabled="trabajando" Style="text-transform:none" />
+        }
     }
     else
     {
@@ -20,71 +50,199 @@
 </div>
 
 <div style="max-height:62vh;overflow-y:auto;padding:2px 6px 2px 2px;">
-    @if (!vistaPrevia)
+    @if (errorEmpresa != null && (guia == null || !guia.Anulada))
     {
-        @if (MostrarSincronizado)
+        <RadzenAlert AlertStyle="AlertStyle.Danger" Variant="Variant.Flat" Shade="Shade.Lighter" AllowClose="false" Size="AlertSize.Small" class="rz-mt-0 rz-mb-2">
+            @errorEmpresa
+        </RadzenAlert>
+    }
+    @if (guia == null && !vistaPrevia)
+    {
+        @* Avisos sobre toda la guía (no bloquean) *@
+        @if (TransportesDistintos.Count > 1)
         {
-            <div style="display:flex;align-items:center;gap:8px;font-size:0.8rem;color:var(--rz-success-darker);background:var(--rz-success-lighter);border-radius:8px;padding:6px 12px;margin-bottom:10px;">
-                <RadzenIcon Icon="sync" Style="font-size:1rem" />
-                <span><strong>Datos sincronizados</strong> desde las etiquetas: bultos, transporte y dirección. Podés modificarlos antes de imprimir.</span>
-            </div>
+            <RadzenAlert AlertStyle="AlertStyle.Warning" Variant="Variant.Flat" Shade="Shade.Lighter" AllowClose="false" Size="AlertSize.Small" class="rz-mt-0 rz-mb-2">
+                Esta guía junta <strong>@TransportesDistintos.Count transportes distintos</strong> (@string.Join(", ", TransportesDistintos)).
+                Si no van en el mismo viaje, quitá los pedidos que no corresponden.
+            </RadzenAlert>
+        }
+        @if (RotuladosCambiados.Any())
+        {
+            @* Lo que dicen las etiquetas ya impresas (transporte, dirección, bultos) dejó de coincidir con la guía *@
+            <RadzenAlert AlertStyle="AlertStyle.Warning" Variant="Variant.Flat" Shade="Shade.Lighter" AllowClose="false" Size="AlertSize.Small" class="rz-mt-0 rz-mb-2">
+                Cambiaste transporte, dirección o bultos de @(RotuladosCambiados.Count == 1 ? "un pedido ya rotulado" : "pedidos ya rotulados")
+                (@string.Join(", ", RotuladosCambiados)): sus etiquetas impresas ya no coinciden. Reimprimilas desde «2 · Facturados» antes de despachar.
+            </RadzenAlert>
+        }
+        @if (SinFactura > 0)
+        {
+            <RadzenAlert AlertStyle="AlertStyle.Info" Variant="Variant.Flat" Shade="Shade.Lighter" AllowClose="false" Size="AlertSize.Small" class="rz-mt-0 rz-mb-2">
+                @SinFactura @(SinFactura == 1 ? "pedido no tiene" : "pedidos no tienen") factura en Tango: salen en la guía como «Pendiente» y no suman al
+                valor declarado. Si ya se facturó, elegilo y usá «Volver a consultar».
+            </RadzenAlert>
         }
 
-        <DatosEnvioForm Envio="envio" Transportes="Transportes" Disabled="imprimiendo" MostrarPeso="true">
-            @* Factura de Tango: valor declarado de la guía *@
-            <div class="envio-seccion">
-                <div class="envio-seccion-titulo">
-                    <span><RadzenIcon Icon="request_quote" />Factura en Tango</span>
-                    <RadzenButton Text="Volver a consultar" Icon="sync" ButtonStyle="ButtonStyle.Base" Variant="Variant.Text" Size="ButtonSize.ExtraSmall"
-                                  Click="SincronizarFactura" IsBusy="sincronizando" Disabled="imprimiendo" Style="text-transform:none" />
-                </div>
-                @if (factura != null)
-                {
-                    <div class="envio-resumen" style="background:var(--rz-success-lighter);border-color:var(--rz-success-lighter);">
-                        <div class="envio-dato">
-                            <span class="envio-rotulo">Comprobante</span>
-                            <span class="envio-valor" style="font-family:monospace;">@factura.Comprobante</span>
-                        </div>
-                        <div class="envio-dato">
-                            <span class="envio-rotulo">Monto facturado (valor declarado)</span>
-                            <span class="envio-valor" style="color:var(--rz-success-darker);font-size:1.15rem;">@(factura.Importe is decimal importe ? Formato.Pesos(importe) : "-")</span>
-                        </div>
-                    </div>
-                }
-                else
-                {
-                    <div class="envio-vacio" style="text-align:left;">
-                        @(envio.EsFacturado
-                            ? "No se encontró la factura del pedido en Tango. Podés volver a consultarla con \"Volver a consultar\"."
-                            : "El pedido todavía no se pasó a Tango: la guía sale sin factura ni valor declarado.")
-                    </div>
-                }
+        @* Pedidos: se elige uno para revisar o completar sus datos. Scroll propio, con encabezado y totales siempre a la vista *@
+        <div class="guia-tabla">
+            <table class="guia-pedidos">
+                <thead>
+                    <tr>
+                        <th>Pedido</th>
+                        <th>Cliente</th>
+                        <th>Transporte</th>
+                        <th style="text-align:right">Bultos</th>
+                        <th style="text-align:right" title="Kg totales del pedido (todos sus bultos): se imprimen en la guía">Kg totales</th>
+                        <th>Factura</th>
+                        <th style="text-align:right">Valor decl.</th>
+                        <th></th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var o in ordenes)
+                    {
+                        var faltan = EnviosHelper.Faltantes(o);
+                        <tr class="@(o == seleccionada ? "guia-pedido-sel" : "")" @onclick="@(() => seleccionada = o)" style="cursor:pointer">
+                            <td>
+                                <RadzenIcon Icon="@(faltan.Any() ? "error" : "check_circle")" Style="@($"font-size:0.95rem;vertical-align:-3px;color:var({(faltan.Any() ? "--rz-warning" : "--rz-success")})")" />
+                                @if (o.EsAgregado)
+                                {
+                                    <RadzenIcon Icon="subdirectory_arrow_right" Style="font-size:0.95rem;vertical-align:-3px;color:var(--rz-text-tertiary-color)" />
+                                }
+                                <strong>@o.Orden</strong>
+                                @if (faltan.Any())
+                                {
+                                    <span class="guia-falta" title="@($"Falta {string.Join(" · ", faltan)}")">Falta @string.Join(" · ", faltan)</span>
+                                }
+                                else if (o.Agregados.Any())
+                                {
+                                    <span class="guia-caja" title="@($"En su caja van también: {string.Join(", ", o.Agregados.Select(a => a.Orden))}")">+@o.Agregados.Count</span>
+                                }
+                            </td>
+                            <td title="@o.RazonSocial">@o.RazonSocial</td>
+                            <td>@(EnviosHelper.NombreTransporte(Transportes, o.CodTransporte, o.Transporte) ?? "-")</td>
+                            @if (o.EsAgregado)
+                            {
+                                <td colspan="2" style="text-align:right;color:var(--rz-text-secondary-color)" title="@($"Viaja en los bultos del pedido {o.OrdenPrincipal}")">↳ en caja de @o.OrdenPrincipal</td>
+                            }
+                            else
+                            {
+                                <td style="text-align:right">@o.DetalleBultos.Where(b => b.Cantidad > 0).Sum(b => b.Cantidad)</td>
+                                <td style="text-align:right;padding-top:1px;padding-bottom:1px;">
+                                    @* Los kg se cargan solo acá (el formulario del pedido, abajo, no los repite) *@
+                                    <RadzenNumeric TValue="decimal?" @bind-Value="o.PesoTotalKg" @bind-Value:after="AlCambiar" Min="0" Max="BultoExpedicion.MaxPesoKg" ShowUpDown="false"
+                                                   TextAlign="TextAlign.Right" Placeholder="kg" Disabled="trabajando"
+                                                   class="@(faltan.Contains("kg") ? "guia-kg guia-kg-falta" : "guia-kg")" />
+                                </td>
+                            }
+                            <td>
+                                @if (o.Factura != null)
+                                {
+                                    @o.Factura.Comprobante
+                                }
+                                else
+                                {
+                                    <span style="color:var(--rz-warning-darker);font-weight:600;"><RadzenIcon Icon="warning" Style="font-size:0.85rem;vertical-align:-2px" /> Sin factura</span>
+                                }
+                            </td>
+                            <td style="text-align:right">@(o.Factura?.Importe is decimal importe ? Formato.Pesos(importe) : "-")</td>
+                            <td style="text-align:right">
+                                @if (ordenes.Count > Caja(o).Count)
+                                {
+                                    <RadzenButton Icon="close" ButtonStyle="ButtonStyle.Danger" Variant="Variant.Text" Size="ButtonSize.ExtraSmall"
+                                                  title="@(Caja(o).Count > 1 ? "Quitar de la guía (junto con los otros pedidos de la misma caja)" : "Quitar de la guía")"
+                                                  Click="@(() => Quitar(o))" @onclick:stopPropagation="true" Disabled="trabajando" />
+                                }
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+                <tfoot>
+                    <tr>
+                        <td colspan="3" style="text-align:right">Totales</td>
+                        <td style="text-align:right">@GuiaExpedicion.TotalBultos(ordenes)</td>
+                        <td style="text-align:right">@(GuiaExpedicion.PesoTotalKg(ordenes) is decimal total ? Formato.Kilos(total) : "-")</td>
+                        <td></td>
+                        <td style="text-align:right">@Formato.Pesos(GuiaExpedicion.ValorDeclarado(ordenes))</td>
+                        <td></td>
+                    </tr>
+                </tfoot>
+            </table>
+        </div>
+
+        @if (seleccionada != null)
+        {
+            <div class="guia-detalle" style="font-size:0.8rem;font-weight:700;margin:12px 0 6px;">
+                Pedido @seleccionada.Orden · @seleccionada.RazonSocial
             </div>
-        </DatosEnvioForm>
+            @if (seleccionada.EsAgregado)
+            {
+                @* Misma caja: transporte, dirección, bultos y kg son los del principal *@
+                <div class="envio-resumen">
+                    <div class="envio-dato">
+                        <span class="envio-rotulo">Pedido</span>
+                        <span class="envio-valor envio-valor-destacado">@seleccionada.Orden</span>
+                    </div>
+                    <div class="envio-dato">
+                        <span class="envio-rotulo">Orden de compra</span>
+                        <span class="envio-valor">@(string.IsNullOrWhiteSpace(seleccionada.OrdenCompra) ? "-" : seleccionada.OrdenCompra)</span>
+                    </div>
+                    <div class="envio-dato envio-dato-cliente">
+                        <span class="envio-rotulo">Viaja en</span>
+                        <span class="envio-valor">La caja del pedido @seleccionada.OrdenPrincipal</span>
+                    </div>
+                </div>
+                <div class="envio-ayuda" style="margin-top:8px;">
+                    Transporte, dirección, bultos y kg son los del pedido @seleccionada.OrdenPrincipal: se cargan en ese pedido.
+                </div>
+                @SeccionFactura(seleccionada)
+            }
+            else
+            {
+                @* Cambio: lo que se edita en el formulario actualiza la tabla, el contador de incompletos y los avisos *@
+                @* Sin el campo de kg: se cargan en la columna "Kg totales" de la tabla de arriba (tenerlo en los dos lados confundía) *@
+                <DatosEnvioForm @key="seleccionada" Envio="seleccionada" Transportes="Transportes" Disabled="trabajando" MostrarPeso="false" AvisoEtiqueta="false"
+                                MarcarErrores="marcarErrores" Cambio="AlCambiar">
+                    @SeccionFactura(seleccionada)
+                </DatosEnvioForm>
+            }
+        }
     }
     else
     {
         <div style="background:var(--rz-base-200);border-radius:8px;padding:14px;overflow-x:auto;">
             <div style="width:210mm;margin:0 auto;box-shadow:0 2px 10px rgba(0,0,0,.18);">
-                <GuiaRemision Envio="envio" Empresa="Empresa" Factura="factura" Transporte="@NombreTransporte" Fecha="fecha" />
+                <GuiaRemision Ordenes="ordenes" Empresa="Empresa" Transportes="Transportes" Numero="@guia?.NumeroTexto" Fecha="FechaGuia" />
             </div>
         </div>
 
-        @* Lo que se manda a la impresora: la guía en hoja A4 *@
-        <div id="@idImpresion" style="display:none;">
-            <style>
-                @@page { size: A4; margin: 0; }
-                html, body { margin: 0; padding: 0; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-            </style>
-            <GuiaRemision Envio="envio" Empresa="Empresa" Factura="factura" Transporte="@NombreTransporte" Fecha="fecha" />
-        </div>
+        @* Lo que se manda a la impresora: la guía en hojas A4 (solo con número: no se imprime una vista previa).
+           El margen va en @page (no como padding de la hoja) para que lo tengan todas las hojas, con "Hoja X de N" al pie. *@
+        @if (guia != null)
+        {
+            <div id="@idImpresion" style="display:none;">
+                <style>
+                    @@page {
+                        size: A4;
+                        margin: 12mm 12mm 14mm 12mm;
+                        @@bottom-right { content: "Hoja " counter(page) " de " counter(pages); font-family: Arial, Helvetica, sans-serif; font-size: 8pt; color: #444; }
+                    }
+                    html, body { margin: 0; padding: 0; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+                    @* Acotado a la copia de impresión: un <style> vale para toda la página aunque esté en un div oculto, y sin el
+                       prefijo le sacaba el margen a la vista previa visible *@
+                    .guia-impresion .guia-hoja { padding: 0 !important; width: auto !important; min-height: 0 !important; display: block !important; }
+                </style>
+                <div class="guia-impresion">
+                    <GuiaRemision Ordenes="ordenes" Empresa="Empresa" Transportes="Transportes" Numero="@guia.NumeroTexto" Fecha="FechaGuia" />
+                </div>
+            </div>
+        }
     }
 </div>
 
 @if (errores.Any())
 {
     <RadzenAlert AlertStyle="AlertStyle.Danger" Variant="Variant.Flat" Shade="Shade.Lighter" AllowClose="false" Size="AlertSize.Small" class="rz-mt-3 rz-mb-0">
-        <ul class="rz-m-0" style="padding-left:18px;">
+        <ul class="rz-m-0" style="padding-left:18px;max-height:7.5rem;overflow-y:auto;">
             @foreach (var error in errores)
             {
                 <li>@error</li>
@@ -92,95 +250,529 @@
         </ul>
     </RadzenAlert>
 }
+@if (aviso != null)
+{
+    @* No es un error: no se imprimió (o no se pudo registrar) y se puede reintentar *@
+    <RadzenAlert AlertStyle="AlertStyle.Warning" Variant="Variant.Flat" Shade="Shade.Lighter" AllowClose="false" Size="AlertSize.Small" class="rz-mt-3 rz-mb-0">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+            <span>@aviso</span>
+            @if (impresionSinRegistrar)
+            {
+                <RadzenButton Text="Reintentar registro" Icon="sync" ButtonStyle="ButtonStyle.Warning" Size="ButtonSize.Small"
+                              Click="RegistrarImpresion" IsBusy="trabajando" Disabled="confirmando" />
+            }
+        </div>
+    </RadzenAlert>
+}
 
-@* Acciones: volver / cancelar a la izquierda, avanzar a la derecha *@
+@* Acciones: volver / cancelar (y anular, separado) a la izquierda, avanzar a la derecha *@
 <RadzenStack Orientation="Orientation.Horizontal" JustifyContent="JustifyContent.SpaceBetween" AlignItems="AlignItems.Center" Gap="0.5rem"
              Style="border-top:1px solid var(--rz-base-200);padding-top:12px;margin-top:14px;">
-    @if (!vistaPrevia)
+    @if (guia != null)
     {
-        <RadzenButton Text="Cancelar" ButtonStyle="ButtonStyle.Base" Variant="Variant.Text" Click="Cancelar" />
+        <div>
+            @if (!guia.Anulada)
+            {
+                <RadzenButton Text="Anular guía" Icon="block" ButtonStyle="ButtonStyle.Danger" Variant="Variant.Text" Click="Anular" Disabled="@(trabajando || confirmando)"
+                              title="Anula la guía: sus pedidos quedan libres para generar otra" />
+            }
+        </div>
+        <RadzenStack Orientation="Orientation.Horizontal" Gap="0.5rem">
+            <RadzenButton Text="Cerrar" ButtonStyle="ButtonStyle.Base" Variant="Variant.Text" Click="Cerrar" Disabled="trabajando" />
+            @if (!guia.Anulada)
+            {
+                <RadzenButton Text="@(guia.Impresa ? "Reimprimir guía" : "Imprimir guía")" Icon="print" ButtonStyle="ButtonStyle.Success" Click="Imprimir" IsBusy="trabajando"
+                              Disabled="@(confirmando || errorEmpresa != null)" />
+            }
+        </RadzenStack>
+    }
+    else if (!vistaPrevia)
+    {
+        <RadzenButton Text="Cancelar" ButtonStyle="ButtonStyle.Base" Variant="Variant.Text" Click="Cerrar" Disabled="@(trabajando || confirmando)" />
         <RadzenButton Text="Vista previa" Icon="visibility" ButtonStyle="ButtonStyle.Success" Click="GenerarVistaPrevia" Disabled="sincronizando" />
     }
     else
     {
-        <RadzenButton Text="Volver a editar" Icon="arrow_back" ButtonStyle="ButtonStyle.Base" Variant="Variant.Text" Click="@(() => vistaPrevia = false)" Disabled="imprimiendo" />
-        <RadzenButton Text="Imprimir guía" Icon="print" ButtonStyle="ButtonStyle.Success" Click="Imprimir" IsBusy="imprimiendo" />
+        <RadzenButton Text="Volver a editar" Icon="arrow_back" ButtonStyle="ButtonStyle.Base" Variant="Variant.Text" Click="@(() => vistaPrevia = false)" Disabled="trabajando" />
+        <RadzenButton Text="Generar guía e imprimir" Icon="print" ButtonStyle="ButtonStyle.Success" Click="GenerarEImprimir" IsBusy="trabajando"
+                      Disabled="@(confirmando || errorEmpresa != null)" title="Toma el próximo número de guía, la guarda y la imprime" />
     }
 </RadzenStack>
 
+<style>
+    .guia-tabla { max-height: 34vh; overflow-y: auto; border: 1px solid var(--rz-base-200); border-radius: 6px; }
+    .guia-pedidos { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 0.8rem; }
+    .guia-pedidos th { position: sticky; top: 0; z-index: 2; background: var(--rz-base-background-color, #fff); text-align: left; font-weight: 600;
+                       color: var(--rz-text-secondary-color); border-bottom: 1px solid var(--rz-base-300); padding: 5px 6px; }
+    .guia-pedidos td { border-bottom: 1px solid var(--rz-base-200); padding: 3px 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 200px; }
+    .guia-pedidos td:first-child { max-width: none; }
+    .guia-pedidos tfoot td { position: sticky; bottom: 0; z-index: 2; background: var(--rz-base-100, #f6f7f9); font-weight: 700; border-top: 1px solid var(--rz-base-300); border-bottom: none; }
+    .guia-pedidos tbody tr:hover { background: var(--rz-base-100); }
+    .guia-pedidos tr.guia-pedido-sel { background: var(--rz-primary-lighter); }
+    .guia-falta { font-size: 0.7rem; font-weight: 600; color: var(--rz-warning-darker); background: var(--rz-warning-lighter); border-radius: 4px; padding: 0 5px; margin-left: 4px; }
+    .guia-caja { font-size: 0.7rem; font-weight: 600; color: var(--rz-text-secondary-color); background: var(--rz-base-200); border-radius: 4px; padding: 0 4px; margin-left: 4px; }
+    /* La clase va en el span .rz-numeric (es el que tiene el alto y el borde; el input interno no tiene borde) */
+    .guia-kg.rz-numeric { width: 5.5rem; height: 1.7rem; }
+    .guia-kg.rz-numeric input { padding-top: 0; padding-bottom: 0; }
+    .guia-kg-falta.rz-numeric { border-color: var(--rz-warning) !important; box-shadow: 0 0 0 1px var(--rz-warning); }
+</style>
+
 @code {
-    [Parameter, EditorRequired] public EnvioExpedicion Envio { get; set; }
+    /// <summary>Nueva guía: órdenes facturadas con sus bultos y factura (se editan copias).</summary>
+    [Parameter] public List<EnvioExpedicion> Ordenes { get; set; }
+    /// <summary>Guía existente: para reimprimir o anular.</summary>
+    [Parameter] public GuiaExpedicion Guia { get; set; }
     [Parameter] public List<Transporte> Transportes { get; set; } = new();
     [Parameter] public DatosEmpresa Empresa { get; set; }
-    /// <summary>Se abrió desde "Pasar a Guía" de las etiquetas.</summary>
-    [Parameter] public bool Sincronizado { get; set; }
 
-    EnvioExpedicion envio;
-    FacturaTango factura;
+    List<EnvioExpedicion> ordenes = new();
+    EnvioExpedicion seleccionada;
+    GuiaExpedicion guia;
     List<string> errores = new();
-    bool vistaPrevia, imprimiendo, sincronizando;
-    DateTime fecha = DateTime.Today;
+    // Aviso que no es un error (no se imprimió, no se pudo registrar): se puede reintentar
+    string aviso;
+    string errorEmpresa;
+    bool vistaPrevia, trabajando, sincronizando, errorFactura;
+    // Después de un intento fallido se marcan en rojo los campos con error, y se actualizan mientras se corrigen
+    bool marcarErrores;
+    // La guía salió pero falló el registro de la impresión: se reintenta solo el registro, sin imprimir de nuevo
+    bool impresionSinRegistrar;
+    // Hay una confirmación abierta (generar sin factura / anular): evita abrir otra con un Enter sobre el mismo botón
+    bool confirmando;
+    // La guía se generó en este modal (para el mensaje al cerrar)
+    bool generada;
     string idImpresion;
+    // Los datos de la guía nueva al abrir: si al cancelar difieren (kg, bultos, pedidos quitados...) se pide confirmación
+    string huellaInicial;
+    // Pedidos ya rotulados -> lo que dicen sus etiquetas (transporte, dirección, bultos)
+    Dictionary<string, string> etiquetasOriginales = new();
 
-    string NombreTransporte => EnviosHelper.NombreTransporte(Transportes, envio.CodTransporte, envio.Transporte);
+    /// <summary>Pedidos rotulados cuyas etiquetas dejan de coincidir con lo que se cargó en la guía.</summary>
+    List<string> RotuladosCambiados =>
+        guia != null ? new()
+        : ordenes.Where(o => etiquetasOriginales.TryGetValue(o.Orden, out var h) && h != EnviosHelper.HuellaEtiqueta(o)).Select(o => o.Orden).ToList();
 
-    // El aviso va cuando la guía viene con lo cargado en las etiquetas (desde "Pasar a Guía" o desde la grilla)
-    bool MostrarSincronizado => Sincronizado || (Envio.DatosGuardados && Envio.DetalleBultos.Any());
+    DateTime FechaGuia => guia?.Fecha ?? DateTime.Today;
 
-    protected override async Task OnInitializedAsync()
+    int Incompletos => ordenes.Count(o => !Completo(o));
+
+    int SinFactura => ordenes.Count(o => o.Factura == null);
+
+    /// <summary>Transportes de la guía (los agregados llevan el de su principal).</summary>
+    List<string> TransportesDistintos =>
+        ordenes.Where(o => !o.EsAgregado)
+               .Select(o => EnviosHelper.NombreTransporte(Transportes, o.CodTransporte, o.Transporte))
+               .Where(t => !string.IsNullOrWhiteSpace(t))
+               .Distinct(StringComparer.OrdinalIgnoreCase)
+               .ToList();
+
+    protected override void OnInitialized()
     {
-        envio = Envio.Clonar();
-        if (!envio.DetalleBultos.Any())
-            envio.DetalleBultos.Add(new BultoExpedicion { TipoEmpaque = BultoExpedicion.TiposEmpaque[0], Cantidad = 1 });
         idImpresion = $"impresion-guia-{Guid.NewGuid():N}";
+        errorEmpresa = EnviosHelper.ErrorEmpresa(Empresa);
+        guia = Guia;
+        if (guia != null)
+        {
+            ordenes = guia.Ordenes;
+            return;
+        }
 
-        // La factura se consulta al abrir la guía (si la orden ya vino con la factura, no se vuelve a pedir)
-        factura = envio.Factura;
-        if (factura == null && envio.EsFacturado)
-            await SincronizarFactura();
+        ordenes = (Ordenes ?? new()).Select(o => o.Clonar()).ToList();
+        // Lo que dicen las etiquetas ya impresas de cada pedido, para avisar si se cambia acá
+        etiquetasOriginales = ordenes.Where(o => o.EtiquetasImpresas && !o.EsAgregado)
+                                     .ToDictionary(o => o.Orden, EnviosHelper.HuellaEtiqueta);
+        // Los agregados a la caja de otro pedido no tienen bultos propios
+        foreach (var o in ordenes.Where(o => !o.EsAgregado && !o.DetalleBultos.Any()))
+            o.DetalleBultos.Add(new BultoExpedicion { TipoEmpaque = BultoExpedicion.TiposEmpaque[0], Cantidad = 1 });
+        // Se abre directamente el primero al que le faltan datos (o el primero)
+        seleccionada = ordenes.FirstOrDefault(o => !Completo(o)) ?? ordenes.FirstOrDefault();
+        huellaInicial = HuellaGuia();
     }
 
-    async Task SincronizarFactura()
+    /// <summary>
+    /// Lo editable de una guía nueva: los pedidos que lleva y los datos de los que tienen bultos propios (los de la misma caja
+    /// copian los de su principal).
+    /// </summary>
+    string HuellaGuia() =>
+        string.Join(",", ordenes.Select(o => o.Orden)) + "#" + EnviosHelper.Huella(ordenes.Where(o => !o.EsAgregado));
+
+    /// <summary>Los agregados toman todo del principal: no les falta nada propio.</summary>
+    static bool Completo(EnvioExpedicion o) => o.EsAgregado || !EnviosHelper.Validar(o, requierePeso: true).Any();
+
+    /// <summary>El siguiente pedido incompleto después del elegido (vuelve a empezar al llegar al final).</summary>
+    async Task SiguienteIncompleto()
+    {
+        int desde = seleccionada == null ? -1 : ordenes.IndexOf(seleccionada);
+        seleccionada = ordenes.Skip(desde + 1).Concat(ordenes.Take(desde + 1)).FirstOrDefault(o => !Completo(o)) ?? seleccionada;
+        await MostrarSeleccionada();
+    }
+
+    /// <summary>
+    /// Lleva a la vista la fila elegida (la tabla tiene scroll propio) y el formulario del pedido, que está debajo.
+    /// </summary>
+    async Task MostrarSeleccionada()
+    {
+        StateHasChanged();
+        await Task.Yield();     // que se dibuje la fila resaltada y el formulario antes de buscarlos
+        try
+        {
+            await JSFunction.ScrollIntoView(".guia-pedidos tr.guia-pedido-sel");
+            // Si solo faltan los kg se completan en la fila: no se baja al formulario (no los tiene)
+            if (seleccionada != null && EnviosHelper.Faltantes(seleccionada).Any(f => f != "kg"))
+                await JSFunction.ScrollIntoView(".guia-detalle");
+        }
+        catch (JSException) { }  // si no se puede, queda la selección igual
+    }
+
+    /// <summary>
+    /// Se cambió un dato del pedido elegido: se redibuja la tabla (faltantes, totales, avisos) y, si ya se intentó avanzar,
+    /// la lista de errores.
+    /// </summary>
+    void AlCambiar()
+    {
+        SincronizarAgregados();
+        if (marcarErrores)
+            errores = ErroresGuia();
+    }
+
+    /// <summary>Los pedidos de una caja toman transporte y dirección de su principal (pueden haber cambiado en este modal).</summary>
+    void SincronizarAgregados()
+    {
+        foreach (var agregado in ordenes.Where(o => o.EsAgregado))
+        {
+            var principal = ordenes.FirstOrDefault(o => o.Orden == agregado.OrdenPrincipal);
+            if (principal == null)
+                continue;
+            agregado.CodTransporte = principal.CodTransporte;
+            agregado.Transporte = principal.Transporte;
+            agregado.DireccionEntrega = principal.DireccionEntrega;
+        }
+    }
+
+    /// <summary>El pedido y los que viajan en su misma caja (van juntos en la guía).</summary>
+    List<EnvioExpedicion> Caja(EnvioExpedicion o) => ordenes.Where(x => x.OrdenCaja == o.OrdenCaja).ToList();
+
+    void Quitar(EnvioExpedicion orden)
+    {
+        foreach (var o in Caja(orden))
+            ordenes.Remove(o);
+        if (!ordenes.Contains(seleccionada))
+            seleccionada = ordenes.FirstOrDefault();
+        AlCambiar();
+    }
+
+    /// <summary>Factura de Tango del pedido (valor declarado), con el botón para volver a consultarla.</summary>
+    RenderFragment SeccionFactura(EnvioExpedicion orden) =>
+        @<div class="envio-seccion">
+            <div class="envio-seccion-titulo">
+                <span><RadzenIcon Icon="request_quote" />Factura en Tango</span>
+                <RadzenButton Text="Volver a consultar" Icon="sync" ButtonStyle="ButtonStyle.Base" Variant="Variant.Text" Size="ButtonSize.ExtraSmall"
+                              Click="@(() => SincronizarFactura(orden))" IsBusy="sincronizando" Disabled="trabajando" Style="text-transform:none" />
+            </div>
+            @if (orden.Factura != null)
+            {
+                <div class="envio-resumen" style="background:var(--rz-success-lighter);border-color:var(--rz-success-lighter);">
+                    <div class="envio-dato">
+                        <span class="envio-rotulo">Comprobante</span>
+                        <span class="envio-valor" style="font-family:monospace;">@orden.Factura.Comprobante</span>
+                    </div>
+                    <div class="envio-dato">
+                        <span class="envio-rotulo">Monto facturado (valor declarado)</span>
+                        <span class="envio-valor" style="color:var(--rz-success-darker);font-size:1.15rem;">@(orden.Factura.Importe is decimal importe ? Formato.Pesos(importe) : "-")</span>
+                    </div>
+                </div>
+            }
+            else
+            {
+                <div class="envio-vacio" style="text-align:left;">
+                    @(sincronizando
+                        ? "Consultando la factura en Tango..."
+                        : errorFactura
+                            ? "No se pudo consultar la factura en Tango. Probá de nuevo con \"Volver a consultar\"."
+                            : "No se encontró la factura del pedido en Tango: sale en la guía sin factura y no suma al valor declarado.")
+                </div>
+            }
+        </div>;
+
+    async Task SincronizarFactura(EnvioExpedicion orden)
     {
         sincronizando = true;
-        factura = await ExpedicionEnviosService.GetFactura(envio.Orden);
-        envio.Factura = factura;
+        errorFactura = false;
+        var response = await ExpedicionEnviosService.GetFactura(orden.Orden);
+        if (response.IsOk)
+            orden.Factura = (FacturaTango)response.Data;
+        else if (response.IsNoContent)
+            orden.Factura = null;
+        else
+            errorFactura = true;    // se conserva lo que había
         sincronizando = false;
     }
 
+    /// <summary>
+    /// Errores de todas las órdenes, con el número de pedido. Abre la primera que tiene errores. Los agregados toman el
+    /// transporte y la dirección de su principal (pueden haber cambiado en este modal).
+    /// </summary>
     bool Validar()
     {
-        errores = EnviosHelper.Validar(envio, requierePeso: true);
+        errores = ErroresGuia(out var primera);
+        if (primera != null)
+            seleccionada = primera;
+        if (errores.Any())
+            marcarErrores = true;
+        aviso = null;
         return !errores.Any();
     }
 
-    void GenerarVistaPrevia()
+    List<string> ErroresGuia() => ErroresGuia(out _);
+
+    List<string> ErroresGuia(out EnvioExpedicion primera)
+    {
+        var errores = new List<string>();
+        SincronizarAgregados();
+        foreach (var agregado in ordenes.Where(o => o.EsAgregado && !ordenes.Any(p => p.Orden == o.OrdenPrincipal)))
+            errores.Add($"Pedido {agregado.Orden}: va en la caja del pedido {agregado.OrdenPrincipal}, que no está en la guía.");
+
+        primera = null;
+        foreach (var o in ordenes.Where(o => !o.EsAgregado))
+        {
+            var errs = EnviosHelper.Validar(o, requierePeso: true);
+            if (errs.Any())
+            {
+                primera ??= o;
+                errores.AddRange(errs.Select(e => $"Pedido {o.Orden}: {e}"));
+            }
+        }
+        return errores;
+    }
+
+    async Task GenerarVistaPrevia()
     {
         if (!Validar())
+        {
+            await MostrarSeleccionada();    // Validar eligió el primer pedido con errores
             return;
-        fecha = DateTime.Today;
+        }
         vistaPrevia = true;
+    }
+
+    /// <summary>
+    /// Crea la guía (toma número y guarda los datos de cada orden) y la imprime. El número es correlativo y no se
+    /// reutiliza: si hay pedidos sin factura se pide confirmación antes.
+    /// </summary>
+    async Task GenerarEImprimir()
+    {
+        // Con la confirmación abierta el foco queda en este botón: un Enter no tiene que abrir otra ni generar dos guías
+        if (confirmando || trabajando || errorEmpresa != null)
+            return;
+
+        if (!Validar())
+        {
+            vistaPrevia = false;
+            await MostrarSeleccionada();
+            return;
+        }
+
+        if (SinFactura > 0)
+        {
+            confirmando = true;
+            bool? seguir;
+            try
+            {
+                seguir = await DialogService.Confirm(
+                    $"{SinFactura} {(SinFactura == 1 ? "pedido no tiene" : "pedidos no tienen")} factura en Tango: {(SinFactura == 1 ? "sale" : "salen")} en la guía como «Pendiente» y no {(SinFactura == 1 ? "suma" : "suman")} al valor declarado. La guía toma un número que no se vuelve a usar. ¿Generarla igual?",
+                    "Pedidos sin factura",
+                    new ConfirmOptions { OkButtonText = "Generar igual", CancelButtonText = "Volver", ShowClose = false, AutoFocusFirstElement = false });
+            }
+            finally
+            {
+                confirmando = false;
+            }
+            if (seguir != true)
+                return;
+        }
+
+        trabajando = true;
+        try
+        {
+            var response = await ExpedicionEnviosService.CrearGuia(ordenes);
+            if (!response.IsOk)
+            {
+                errores = EnviosHelper.Errores(response, "No se pudo generar la guía. Revisá la conexión y probá de nuevo; si sigue, avisá a sistemas.");
+                return;
+            }
+
+            guia = (GuiaExpedicion)response.Data;
+            ordenes = guia.Ordenes;
+            generada = true;
+        }
+        finally
+        {
+            trabajando = false;
+        }
+
+        // Se dibuja la guía con su número antes de mandarla a la impresora
+        StateHasChanged();
+        await Task.Delay(1);
+        await Imprimir();
     }
 
     async Task Imprimir()
     {
-        if (!Validar())
+        if (guia == null || confirmando || trabajando || errorEmpresa != null)
             return;
 
-        // Primero se guarda (bultos, transporte, dirección y quién imprimió la guía): si falla, no se imprime nada
-        imprimiendo = true;
-        var response = await ExpedicionEnviosService.Guardar(envio, 'G');
-        if (!response.IsOk)
+        trabajando = true;
+        errores = new();
+        aviso = null;
+        impresionSinRegistrar = false;
+        try
         {
-            imprimiendo = false;
-            errores = EnviosHelper.Errores(response);
+            try
+            {
+                await JSFunction.Imprimir(idImpresion);
+            }
+            catch (JSException)
+            {
+                aviso = $"No se pudo abrir la impresión de la guía N° {guia.NumeroTexto}. Probá de nuevo con «Imprimir guía».";
+                return;
+            }
+
+            bool? impresa;
+            confirmando = true;
+            try
+            {
+                impresa = await DialogService.Confirm($"¿Salió la guía N° {guia.NumeroTexto} completa, en todas sus hojas, y se lee bien?", "Imprimir guía",
+                    new ConfirmOptions { OkButtonText = "Sí, salió bien", CancelButtonText = "No, reintentar", ShowClose = false, AutoFocusFirstElement = false });
+            }
+            finally
+            {
+                confirmando = false;
+            }
+            if (impresa != true)
+            {
+                aviso = $"No se registró la impresión. La guía N° {guia.NumeroTexto} quedó generada: revisá la impresora y volvé a imprimirla.";
+                return;
+            }
+
+            await Registrar();
+        }
+        finally
+        {
+            trabajando = false;
+        }
+    }
+
+    /// <summary>Registra la impresión y cierra; si falla, deja reintentar solo el registro.</summary>
+    async Task Registrar()
+    {
+        // Para el aviso final: la primera impresión registrada no es una "reimpresión"
+        bool yaImpresa = guia.Impresa;
+        var registro = await ExpedicionEnviosService.RegistrarImpresionGuia(guia.IdGuia);
+        if (!registro.IsOk)
+        {
+            impresionSinRegistrar = true;
+            aviso = $"La guía N° {guia.NumeroTexto} salió pero no se pudo registrar la impresión. No hace falta imprimirla de nuevo: reintentá el registro.";
             return;
         }
 
-        await JSFunction.Imprimir(idImpresion);
-        imprimiendo = false;
-        DialogService.Close(new ResultadoEnvioModal((EnvioExpedicion)response.Data));
+        impresionSinRegistrar = false;
+        DialogService.Close(generada
+            ? new ResultadoGuiaModal(NotificationSeverity.Success, $"Guía N° {guia.NumeroTexto} generada e impresa",
+                                     $"{ordenes.Count} {(ordenes.Count == 1 ? "pedido" : "pedidos")}.")
+            : new ResultadoGuiaModal(NotificationSeverity.Success, $"Guía N° {guia.NumeroTexto} {(yaImpresa ? "reimpresa" : "impresa")}", null));
     }
 
-    void Cancelar() => DialogService.Close(null);
+    async Task RegistrarImpresion()
+    {
+        if (guia == null || confirmando || trabajando)
+            return;
+        trabajando = true;
+        try
+        {
+            await Registrar();
+        }
+        finally
+        {
+            trabajando = false;
+        }
+    }
+
+    async Task Anular()
+    {
+        // Con la confirmación abierta el foco queda en este botón: un Enter no tiene que abrir otra ni anular dos veces
+        if (confirmando || trabajando)
+            return;
+
+        // Los primeros pedidos, para que se vea qué se está anulando
+        const int mostrar = 8;
+        string pedidos = string.Join(", ", ordenes.Take(mostrar).Select(o => o.Orden)) +
+                         (ordenes.Count > mostrar ? $" y {ordenes.Count - mostrar} más" : "");
+        string mensaje = $"¿Anular la guía N° {guia.NumeroTexto}? Sus pedidos ({pedidos}) quedan libres para generar otra guía. El número no se vuelve a usar.";
+        if (guia.Impresa)
+            mensaje += $" Ya se imprimió el {guia.ImpresionFecha:dd/MM/yyyy HH:mm}: la hoja impresa deja de valer.";
+
+        // Sin foco automático: un Enter no tiene que anular
+        confirmando = true;
+        bool? confirma;
+        try
+        {
+            confirma = await DialogService.Confirm(mensaje, "Anular guía",
+                new ConfirmOptions { OkButtonText = "Sí, anular", CancelButtonText = "Volver", ShowClose = false, AutoFocusFirstElement = false });
+        }
+        finally
+        {
+            confirmando = false;
+        }
+        if (confirma != true)
+            return;
+
+        trabajando = true;
+        var response = await ExpedicionEnviosService.AnularGuia(guia.IdGuia);
+        trabajando = false;
+        if (!response.IsOk)
+        {
+            errores = EnviosHelper.Errores(response, "No se pudo anular la guía. Revisá la conexión y probá de nuevo.");
+            return;
+        }
+
+        DialogService.Close(new ResultadoGuiaModal(NotificationSeverity.Success, $"Guía N° {guia.NumeroTexto} anulada",
+            $"{(ordenes.Count == 1 ? "Su pedido queda libre" : $"Sus {ordenes.Count} pedidos quedan libres")} para otra guía."));
+    }
+
+    /// <summary>
+    /// Si la guía se generó acá pero no se registró la impresión, se avisa al cerrar (la grilla la muestra "sin imprimir").
+    /// </summary>
+    async Task Cerrar()
+    {
+        if (trabajando || confirmando)
+            return;
+
+        // Guía nueva sin generar: lo cargado (kg, bultos...) se pierde al cerrar
+        if (guia == null && HuellaGuia() != huellaInicial)
+        {
+            confirmando = true;
+            bool? descartar;
+            try
+            {
+                descartar = await DialogService.Confirm("Cargaste o cambiaste datos de los pedidos que todavía no se guardaron (se guardan al generar la guía). ¿Descartarlos?",
+                    "Datos sin guardar",
+                    new ConfirmOptions { OkButtonText = "Descartar cambios", CancelButtonText = "Seguir editando", ShowClose = false, AutoFocusFirstElement = false });
+            }
+            finally
+            {
+                confirmando = false;
+            }
+            if (descartar != true)
+                return;
+        }
+
+        // Se cierra en otro ciclo: la confirmación se está cerrando todavía (Radzen completa su tarea desde adentro de
+        // DialogService.Close) y cerrar el modal en ese mismo llamado lo deja a medias: la pantalla quedaba esperando un
+        // resultado que no llegaba y fallaba en la siguiente acción
+        await Task.Yield();
+        DialogService.Close(generada
+            ? new ResultadoGuiaModal(NotificationSeverity.Warning, $"Guía N° {guia.NumeroTexto} generada sin registrar la impresión",
+                                     "Para imprimirla, abrila desde cualquiera de sus pedidos.")
+            : null);
+    }
 }

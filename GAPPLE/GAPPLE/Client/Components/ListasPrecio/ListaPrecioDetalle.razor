@@ -13,7 +13,13 @@
 
 @if (error != null)
 {
-    <RadzenAlert AlertStyle="AlertStyle.Warning" Variant="Variant.Flat" Shade="Shade.Lighter" AllowClose="false">@error</RadzenAlert>
+    <RadzenAlert AlertStyle="AlertStyle.Warning" Variant="Variant.Flat" Shade="Shade.Lighter" AllowClose="false">
+        @error
+        @if (reintentable)
+        {
+            <RadzenButton Text="Reintentar" Icon="refresh" Size="ButtonSize.ExtraSmall" Variant="Variant.Text" Click="Reintentar" class="rz-ml-2" />
+        }
+    </RadzenAlert>
 }
 else
 {
@@ -26,7 +32,7 @@ else
     [Parameter] public string Height { get; set; } = "45vh";
 
     List<ListaPrecioImportadaItem> items = new();
-    bool cargando, descargando;
+    bool cargando, descargando, reintentable;
     string error;
     int idCargado = -1, version;
 
@@ -35,23 +41,36 @@ else
         if (IdListaPrecio == idCargado)
             return;
 
+        await Cargar();
+    }
+
+    Task Reintentar() => Cargar();
+
+    async Task Cargar()
+    {
         idCargado = IdListaPrecio;
         int miVersion = ++version;
         cargando = true;
         error = null;
+        reintentable = false;
         items = new();
 
-        var resultado = await ListasPrecioService.GetItems(IdListaPrecio);
+        var response = await ListasPrecioService.GetItems(IdListaPrecio);
 
         // Si mientras cargaba se eligió otra lista, esta respuesta ya no se muestra
         if (miVersion != version)
             return;
 
         cargando = false;
-        if (resultado == null)
+        if (response.IsOk)
+            items = (List<ListaPrecioImportadaItem>)response.Data;
+        else if (response.IsForbidden || response.IsNotFound)
             error = "No se pudieron obtener los precios: la lista ya no es la de ninguno de sus clientes o fue eliminada.";
         else
-            items = resultado;
+        {
+            error = "No se pudieron cargar los precios. Intentá de nuevo en unos segundos.";
+            reintentable = true;
+        }
     }
 
     async Task Descargar()
@@ -63,6 +82,6 @@ else
         if (response.IsOk)
             await JSFunction.DownloadFile(response.DataBytes, response.Message ?? $"{Titulo}.xlsx");
         else
-            RadzenDialogService.Notify(NotificationSeverity.Error, "No se pudo descargar la lista de precios");
+            RadzenDialogService.Notify(NotificationSeverity.Error, "No se pudo descargar la lista de precios", response.Message ?? "");
     }
 }

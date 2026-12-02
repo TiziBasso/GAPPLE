@@ -38,7 +38,7 @@
             <RadzenColumn Size="12" SizeMD="6" SizeLG="3">
                 <RadzenStack Orientation="Orientation.Vertical" Gap="4px">
                     <RadzenLabel Text="Nombre de la lista:" Component="nombreLista" />
-                    <RadzenTextBox Name="nombreLista" @bind-Value="nombre" MaxLength="150" Style="width:100%" />
+                    <RadzenTextBox Name="nombreLista" @bind-Value="nombre" @bind-Value:after="NombreCambiado" MaxLength="150" Style="width:100%" />
                 </RadzenStack>
             </RadzenColumn>
             <RadzenColumn Size="12" SizeMD="6" SizeLG="2">
@@ -66,6 +66,10 @@
             <RadzenAlert AlertStyle="AlertStyle.Warning" Variant="Variant.Flat" Shade="Shade.Lighter" AllowClose="false" class="rz-mt-3">
                 Se van a reemplazar los precios de la lista «@Destino.Nombre» (@Destino.CantidadArticulos artículos, la tienen @Destino.CantidadClientes clientes)
                 por los de este archivo.
+                @if (CambiaVinculo(Destino))
+                {
+                    <br /><strong>@TextoCambioVinculo(Destino)</strong>
+                }
             </RadzenAlert>
         }
         else if (codTango != null)
@@ -123,6 +127,7 @@
     ListaPrecioPrevisualizacion previa;
     List<string> errores = new();
     bool guardando;
+    int? idDestino;     // lista existente que se va a reemplazar, para detectar cuando cambia al editar el nombre
 
     ListaPrecioImportada Destino => ListaDestino
         ?? Listas?.FirstOrDefault(x => string.Equals(x.Nombre?.Trim(), nombre?.Trim(), StringComparison.OrdinalIgnoreCase));
@@ -148,6 +153,7 @@
             vigencia = previa.VigenciaDesde;
             // Si la lista ya estaba vinculada se mantiene; si no, se propone por el nombre ("Lista 174" -> 174)
             var existente = Destino;
+            idDestino = existente?.IdListaPrecio;
             codTango = existente?.CodListaTango
                 ?? ListaTangoDropDown.Sugerir(ListasTango, Listas, existente?.IdListaPrecio, previa.Nombre, nombreArchivo);
         }
@@ -157,6 +163,30 @@
             errores = new() { "Ocurrió un error inesperado al leer el archivo. Por favor contacte a sistemas." };
     }
 
+    /// <summary>
+    /// Al editar el nombre puede pasar a coincidir con otra lista existente (que se va a reemplazar). En ese caso se toma su
+    /// vínculo con Tango: si no, guardar le pisaría o le quitaría el vínculo y sus clientes dejarían de verla.
+    /// </summary>
+    void NombreCambiado()
+    {
+        var destino = Destino;
+        if (destino?.IdListaPrecio == idDestino)
+            return;
+
+        idDestino = destino?.IdListaPrecio;
+        if (destino?.CodListaTango != null)
+            codTango = destino.CodListaTango;
+    }
+
+    bool CambiaVinculo(ListaPrecioImportada destino) => destino != null && destino.CodListaTango != codTango;
+
+    string TextoCambioVinculo(ListaPrecioImportada destino) =>
+        codTango == null
+            ? $"Atención: se le quita el vínculo con la lista {destino.CodListaTango} de Tango y ningún vendedor la va a ver."
+            : destino.CodListaTango == null
+                ? $"Se vincula con la lista {codTango} de Tango."
+                : $"Atención: el vínculo con Tango cambia de la lista {destino.CodListaTango} a la {codTango}.";
+
     async Task Guardar()
     {
         if (previa == null || archivo == null || string.IsNullOrWhiteSpace(nombre))
@@ -165,8 +195,9 @@
         var destino = Destino;
         if (destino != null)
         {
+            string cambio = CambiaVinculo(destino) ? $" {TextoCambioVinculo(destino)}" : "";
             var confirma = await RadzenDialogService.Confirm(
-                $"Se van a reemplazar los precios de «{destino.Nombre}» (la tienen {destino.CantidadClientes} clientes). ¿Continuar?",
+                $"Se van a reemplazar los precios de «{destino.Nombre}» (la tienen {destino.CantidadClientes} clientes).{cambio} ¿Continuar?",
                 "Actualizar lista de precios", RadzenDialogService.ConfirmOptions("Reemplazar", "Cancelar"));
             if (confirma != true)
                 return;
@@ -174,16 +205,23 @@
 
         guardando = true;
         errores = new();
-        var response = await ListasPrecioService.Guardar(new ListaPrecioArchivoRequest
+        Response response;
+        try
         {
-            IdListaPrecio = destino?.IdListaPrecio,
-            Nombre = nombre.Trim(),
-            VigenciaDesde = vigencia,
-            NombreArchivo = nombreArchivo,
-            Archivo = archivo,
-            CodListaTango = codTango
-        });
-        guardando = false;
+            response = await ListasPrecioService.Guardar(new ListaPrecioArchivoRequest
+            {
+                IdListaPrecio = destino?.IdListaPrecio,
+                Nombre = nombre.Trim(),
+                VigenciaDesde = vigencia,
+                NombreArchivo = nombreArchivo,
+                Archivo = archivo,
+                CodListaTango = codTango
+            });
+        }
+        finally
+        {
+            guardando = false;
+        }
 
         if (response.IsOk)
         {
@@ -193,7 +231,7 @@
         else if (response.IsBadRequest && response.Errors != null)
             errores = response.Errors.SelectMany(x => x.Value).ToList();
         else
-            RadzenDialogService.NotifyInternalServerError();
+            errores = new() { (response.IsInternalServerError ? null : response.Message) ?? "Ocurrió un error inesperado al guardar. Intentá de nuevo o contactá a sistemas." };
     }
 
     async Task Cancelar() => await OnCancelar.InvokeAsync();

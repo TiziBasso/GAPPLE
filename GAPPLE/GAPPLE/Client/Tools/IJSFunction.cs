@@ -12,6 +12,8 @@
         public ValueTask DownloadFile(object obj, string fileName, string fileType = "text/json");
         public ValueTask OnClickById(string id);
         public ValueTask InputFocusAndSelect(string id);
+        /// <summary>Lleva a la vista el primer elemento que coincide con el selector CSS.</summary>
+        public ValueTask ScrollIntoView(string selector);
         public ValueTask Open(string uri);
         public ValueTask Imprimir(string componentId, object dotNetObjectReference = null);
         public ValueTask AddStyleToClass(string className, string style, int index);

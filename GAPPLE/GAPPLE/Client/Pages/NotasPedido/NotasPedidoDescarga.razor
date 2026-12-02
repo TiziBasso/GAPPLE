@@ -15,7 +15,7 @@
 
     <RadzenDataGrid Data="notas" AllowFiltering="true" AllowSorting="true" Density="Density.Compact"
                     FilterCaseSensitivity="FilterCaseSensitivity.CaseInsensitive" FilterMode="FilterMode.Simple"
-                    EmptyText="Todavía no hay notas de pedido" ShowEmptyMessage="true" Style="height: 75vh;">
+                    EmptyText="@(errorCarga ? "No se pudieron cargar las notas de pedido. Actualizá la página para reintentar." : "Todavía no hay notas de pedido")" ShowEmptyMessage="true" Style="height: 75vh;">
         <Columns>
             <RadzenDataGridColumn Property="@nameof(NotaPedido.Nombre)" Title="Nota de pedido">
                 <Template Context="n">
@@ -43,13 +43,17 @@ else
 }
 
 @code {
-    bool showForm;
+    bool showForm, errorCarga;
     List<NotaPedido> notas = new();
 
     protected override async Task OnInitializedAsync()
     {
         await SeguridadService.ValidatePageAccess();
-        notas = await NotasPedidoService.GetNotas() ?? new();
+        var resultado = await NotasPedidoService.GetNotas();
+        errorCarga = resultado == null;
+        notas = resultado ?? new();
+        if (errorCarga)
+            RadzenDialogService.NotifyInternalServerError();
         showForm = true;
     }
 
@@ -61,7 +65,9 @@ else
 
         if (response.IsOk)
             await JSFunction.DownloadFile(response.DataBytes, response.Message ?? $"{nota.Nombre}.pdf");
-        else
+        else if (response.IsNotFound)
             await RadzenDialogService.ShowAlertAsync("No se pudo descargar la nota de pedido. Puede que la hayan eliminado: actualizá la pantalla.", MensajesHelper.Title);
+        else
+            RadzenDialogService.Notify(NotificationSeverity.Error, "No se pudo descargar la nota de pedido", response.Message ?? "");
     }
 }

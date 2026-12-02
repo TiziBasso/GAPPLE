@@ -25,7 +25,7 @@
         </RadzenText>
         <RadzenDataGrid @ref="gridListas" Data="listas" AllowFiltering="true" AllowSorting="true" Density="Density.Compact"
                         FilterCaseSensitivity="FilterCaseSensitivity.CaseInsensitive" FilterMode="FilterMode.Simple"
-                        EmptyText="Todavía no hay listas cargadas" ShowEmptyMessage="true" Style="height: 72vh;">
+                        EmptyText="@(errorCarga ? "No se pudieron cargar las listas. Actualizá la página para reintentar." : "Todavía no hay listas cargadas")" ShowEmptyMessage="true" Style="height: 72vh;">
             <HeaderTemplate>
                 <RadzenButton Icon="upload_file" Text="Subir lista desde Excel" ButtonStyle="ButtonStyle.Secondary" Click="@(() => AbrirSubida(null))" />
             </HeaderTemplate>
@@ -76,7 +76,7 @@ else
 }
 
 @code {
-    bool showForm;
+    bool showForm, errorCarga;
     List<ListaPrecioImportada> listas = new();
     List<ListaDePrecios> listasTango = new();
 
@@ -87,8 +87,21 @@ else
     protected override async Task OnInitializedAsync()
     {
         await SeguridadService.ValidatePageAccess();
-        listas = await ListasPrecioService.GetListas();
-        listasTango = await OrdenesService.GetListasDePrecio() ?? new();
+        var listasTask = ListasPrecioService.GetListas().AsTask();
+        var tangoTask = OrdenesService.GetListasDePrecio().AsTask();
+        var resultado = await listasTask;
+        listas = resultado ?? new();
+        errorCarga = resultado == null;
+        try
+        {
+            listasTango = await tangoTask ?? new();
+        }
+        catch (HttpRequestException)
+        {
+            errorCarga = true;
+        }
+        if (errorCarga)
+            RadzenDialogService.NotifyInternalServerError();
         showForm = true;
     }
 
@@ -112,7 +125,16 @@ else
 
     async Task RecargarListas()
     {
-        listas = await ListasPrecioService.GetListas();
+        // Si falla, se conserva la grilla anterior (la operación ya se hizo) y se avisa
+        var resultado = await ListasPrecioService.GetListas();
+        if (resultado == null)
+        {
+            RadzenDialogService.Notify(NotificationSeverity.Warning, "No se pudo actualizar la grilla", "Actualizá la página para ver los cambios");
+            return;
+        }
+
+        listas = resultado;
+        errorCarga = false;
         if (gridListas != null)
             await gridListas.Reload();
     }
@@ -147,7 +169,7 @@ else
         if (response.IsOk)
             await JSFunction.DownloadFile(response.DataBytes, response.Message ?? $"{lista.Nombre}.xlsx");
         else
-            RadzenDialogService.NotifyInternalServerError();
+            RadzenDialogService.Notify(NotificationSeverity.Error, "No se pudo descargar la lista", response.Message ?? "");
     }
 
     async Task Eliminar(ListaPrecioImportada lista)

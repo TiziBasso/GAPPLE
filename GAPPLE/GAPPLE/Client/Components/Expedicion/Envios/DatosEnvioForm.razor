@@ -1,6 +1,13 @@
 @* Datos del envío que comparten las etiquetas y la guía (SCRUM-163 / 164), en secciones de arriba hacia abajo:
-   resumen del pedido, (contenido extra: la guía muestra ahí la factura de Tango), datos de envío y bultos.
-   Los bultos se agregan con un botón por tipo de empaque (si el tipo ya está cargado, suma uno) y se ajustan con - / +. *@
+   resumen del pedido, (contenido extra: la guía muestra ahí la factura de Tango), datos de envío, bultos, kg y (contenido
+   final: las etiquetas muestran ahí los otros pedidos de la misma caja, que es ocasional y no tiene que empujar los bultos).
+   Los bultos se agregan con un botón por tipo de empaque (si el tipo ya está cargado, suma uno) y se ajustan con - / +.
+   Con MarcarErrores (después de un intento fallido) cada campo con error se marca en rojo con su mensaje, y se actualiza
+   mientras se corrige.
+   Dirección: texto libre, con un desplegable de las sucursales del cliente que la completa (sigue editable para casos
+   especiales). Si no se pueden cargar las sucursales, no se muestra y no bloquea nada. *@
+
+@inject ClientesService ClientesService
 
 <div class="envio-form">
     @* Resumen del pedido *@
@@ -27,17 +34,42 @@
             <span><RadzenIcon Icon="local_shipping" />Datos de envío</span>
         </div>
         <RadzenRow Gap="12px">
-            <RadzenColumn Size="12" SizeMD="5">
+            <RadzenColumn Size="12" SizeMD="5" class="@(ErrorTransporte != null ? "envio-invalido" : null)">
                 <RadzenLabel Text="Transporte" Component="transporte" class="envio-label" />
-                <RadzenDropDown Name="transporte" TValue="string" Data="Transportes" @bind-Value="Envio.CodTransporte"
+                <RadzenDropDown Name="transporte" TValue="string" Data="Transportes" @bind-Value="Envio.CodTransporte" @bind-Value:after="NotificarCambio"
                                 ValueProperty="@nameof(Transporte.CodigoTango)" TextProperty="@nameof(Transporte.Descripcion)"
                                 AllowFiltering="true" FilterCaseSensitivity="FilterCaseSensitivity.CaseInsensitive" FilterOperator="StringFilterOperator.Contains"
                                 Placeholder="Seleccioná el transporte" Disabled="Disabled" Style="width:100%" />
+                @if (ErrorTransporte != null)
+                {
+                    <div class="envio-error">@ErrorTransporte</div>
+                }
             </RadzenColumn>
-            <RadzenColumn Size="12" SizeMD="7">
+            <RadzenColumn Size="12" SizeMD="7" class="@(ErrorDireccion != null ? "envio-invalido" : null)">
                 <RadzenLabel Text="Dirección de entrega" Component="direccion" class="envio-label" />
-                <RadzenTextBox Name="direccion" @bind-Value="Envio.DireccionEntrega" MaxLength="300" Placeholder="Calle, número y localidad"
+                <RadzenTextBox Name="direccion" @bind-Value="Envio.DireccionEntrega" @bind-Value:after="NotificarCambio" MaxLength="300" Placeholder="Calle, número y localidad"
                                Disabled="Disabled" Style="width:100%" />
+                @if (sucursales.Any())
+                {
+                    @* Elegir una sucursal copia su dirección al campo de arriba (después se puede retocar) *@
+                    <RadzenDropDown TValue="string" Data="sucursales" @bind-Value="sucursalElegida" @bind-Value:after="ElegirSucursal"
+                                    ValueProperty="@nameof(OpcionSucursal.Direccion)" TextProperty="@nameof(OpcionSucursal.Texto)"
+                                    AllowFiltering="@(sucursales.Count > 6)" FilterCaseSensitivity="FilterCaseSensitivity.CaseInsensitive" FilterOperator="StringFilterOperator.Contains"
+                                    Placeholder="@($"Usar una sucursal del cliente ({sucursales.Count})")" Disabled="Disabled"
+                                    class="envio-sucursal" Style="width:100%;margin-top:6px" />
+                }
+                @if (ErrorDireccion != null)
+                {
+                    <div class="envio-error">@ErrorDireccion</div>
+                }
+                else if (AvisoEtiqueta && (Envio.DireccionEntrega?.Trim().Length ?? 0) > EnviosHelper.MaxDireccionEtiqueta)
+                {
+                    @* Las etiquetas no se imprimen con una dirección que no entra (la guía la imprime completa) *@
+                    <div class="envio-error">
+                        <RadzenIcon Icon="warning" Style="font-size:0.9rem;vertical-align:-2px" />
+                        No entra en la etiqueta: tiene @Envio.DireccionEntrega.Trim().Length caracteres y el máximo es @EnviosHelper.MaxDireccionEtiqueta. Abreviala.
+                    </div>
+                }
             </RadzenColumn>
         </RadzenRow>
     </div>
@@ -46,7 +78,7 @@
     <div class="envio-seccion">
         <div class="envio-seccion-titulo">
             <span><RadzenIcon Icon="inventory_2" />Bultos</span>
-            <span class="envio-total">@TotalBultos @(TotalBultos == 1 ? "bulto" : "bultos") · @TotalBultos @(TotalBultos == 1 ? "etiqueta" : "etiquetas")</span>
+            <span class="envio-total">@TotalBultos @(TotalBultos == 1 ? "bulto" : "bultos") · @TotalBultos @(TotalBultos == 1 ? "etiqueta" : "etiquetas")@(Envio.Agregados.Any() ? $" · {Envio.Agregados.Count + 1} pedidos" : "")</span>
         </div>
 
         <div class="envio-agregar">
@@ -60,44 +92,73 @@
 
         @if (!Envio.DetalleBultos.Any())
         {
-            <div class="envio-vacio">Todavía no hay bultos: agregalos con los botones de arriba.</div>
+            <div class="envio-vacio @(ErrorBultos != null ? "envio-vacio-error" : null)">Todavía no hay bultos: agregalos con los botones de arriba.</div>
         }
         else
         {
             <div class="envio-bultos">
                 @foreach (var bulto in Envio.DetalleBultos)
                 {
-                    <div class="envio-bulto" @key="bulto">
-                        <RadzenDropDown TValue="string" Data="BultoExpedicion.TiposEmpaque" @bind-Value="bulto.TipoEmpaque" Placeholder="Tipo de empaque"
+                    @* Con error se marca solo la fila que lo tiene (sin tipo o sin cantidad) *@
+                    <div class="envio-bulto @(MarcarErrores && (string.IsNullOrWhiteSpace(bulto.TipoEmpaque) || bulto.Cantidad <= 0) ? "envio-invalido" : null)" @key="bulto">
+                        <RadzenDropDown TValue="string" Data="BultoExpedicion.TiposEmpaque" @bind-Value="bulto.TipoEmpaque" @bind-Value:after="NotificarCambio" Placeholder="Tipo de empaque"
                                         Disabled="Disabled" Style="flex:1;min-width:0" />
                         <div class="envio-cantidad">
                             <RadzenButton Icon="remove" ButtonStyle="ButtonStyle.Base" Variant="Variant.Text" Size="ButtonSize.Small" title="Uno menos"
                                           Click="@(() => Sumar(bulto, -1))" Disabled="@(Disabled || bulto.Cantidad <= 1)" />
-                            <RadzenNumeric TValue="int" @bind-Value="bulto.Cantidad" Min="1" Max="BultoExpedicion.MaxBultos" ShowUpDown="false"
+                            <RadzenNumeric TValue="int" @bind-Value="bulto.Cantidad" @bind-Value:after="NotificarCambio" Min="1" Max="BultoExpedicion.MaxBultos" ShowUpDown="false"
                                            TextAlign="TextAlign.Center" Disabled="Disabled" Style="width:3.8rem" />
                             <RadzenButton Icon="add" ButtonStyle="ButtonStyle.Base" Variant="Variant.Text" Size="ButtonSize.Small" title="Uno más"
                                           Click="@(() => Sumar(bulto, 1))" Disabled="@(Disabled || TotalBultos >= BultoExpedicion.MaxBultos)" />
                         </div>
                         <RadzenButton Icon="delete" ButtonStyle="ButtonStyle.Danger" Variant="Variant.Text" Size="ButtonSize.Small" title="Quitar"
-                                      Click="@(() => Envio.DetalleBultos.Remove(bulto))" Disabled="Disabled" />
+                                      Click="@(() => Quitar(bulto))" Disabled="Disabled" />
                     </div>
                 }
             </div>
         }
+        @if (ErrorBultos != null)
+        {
+            <div class="envio-error">@ErrorBultos</div>
+        }
 
         @if (MostrarPeso)
         {
-            @* Kg totales de todo el pedido: se imprimen en la guía (los piden para circular) *@
-            <div class="envio-peso">
+            @* Kg totales de todo el pedido: se imprimen en la guía (los piden para circular). En las etiquetas son opcionales:
+               cargarlos ahí, con el bulto a mano, ahorra hacerlo después en la guía *@
+            <div class="envio-peso @(ErrorPeso != null ? "envio-invalido" : null)">
                 <RadzenLabel Component="pesoTotal" class="envio-label" Style="margin:0">
-                    <RadzenIcon Icon="scale" Style="font-size:1rem;vertical-align:-3px" /> Peso total del pedido (kg) <span class="envio-obligatorio">*</span>
+                    <RadzenIcon Icon="scale" Style="font-size:1rem;vertical-align:-3px" /> Peso total del pedido (kg)
+                    @if (PesoObligatorio)
+                    {
+                        <span class="envio-obligatorio">*</span>
+                    }
                 </RadzenLabel>
-                <RadzenNumeric Name="pesoTotal" TValue="decimal?" @bind-Value="Envio.PesoTotalKg" Min="0" Max="BultoExpedicion.MaxPesoKg"
+                <RadzenNumeric Name="pesoTotal" TValue="decimal?" @bind-Value="Envio.PesoTotalKg" @bind-Value:after="NotificarCambio" Min="0" Max="BultoExpedicion.MaxPesoKg"
                                ShowUpDown="false" TextAlign="TextAlign.Right" Placeholder="Kg" Disabled="Disabled" Style="width:7rem" />
-                <span class="envio-ayuda">Se imprime en la guía y es obligatorio para circular.</span>
+                <span class="envio-ayuda">
+                    @if (PesoObligatorio)
+                    {
+                        @("Se imprime en la guía y es obligatorio para circular.")
+                    }
+                    else
+                    {
+                        @("Opcional acá: se pide al generar la guía. Si ya lo sabés, cargalo y te ahorrás ese paso.")
+                    }
+                    @if (Envio.Agregados.Any())
+                    {
+                        <strong> Incluye @(Envio.Agregados.Count == 1 ? "el pedido" : "los pedidos") @string.Join(", ", Envio.Agregados.Select(a => a.Orden)) (misma caja).</strong>
+                    }
+                </span>
+                @if (ErrorPeso != null)
+                {
+                    <div class="envio-error" style="flex-basis:100%;margin-top:0;">@ErrorPeso</div>
+                }
             </div>
         }
     </div>
+
+    @ContenidoFinal
 </div>
 
 <style>
@@ -126,6 +187,15 @@
     .envio-peso { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 12px; padding: 10px 12px; border-radius: 8px; background: var(--rz-base-50); border: 1px solid var(--rz-base-200); }
     .envio-obligatorio { color: var(--rz-danger); }
     .envio-ayuda { font-size: 0.75rem; color: var(--rz-text-tertiary-color); }
+    .envio-sucursal { font-size: 0.8rem; }
+
+    /* Campo con error: borde rojo y el mensaje debajo */
+    .envio-error { font-size: 0.72rem; font-weight: 600; color: var(--rz-danger-dark); margin-top: 3px; }
+    .envio-invalido .rz-dropdown,
+    .envio-invalido input.rz-textbox,
+    .envio-invalido .rz-numeric { border-color: var(--rz-danger) !important; box-shadow: 0 0 0 1px var(--rz-danger); }
+    .envio-vacio.envio-vacio-error { border-color: var(--rz-danger); color: var(--rz-danger-dark); }
+    .envio-peso.envio-invalido { border-color: var(--rz-danger); }
 </style>
 
 @code {
@@ -133,27 +203,129 @@
     [Parameter, EditorRequired] public EnvioExpedicion Envio { get; set; }
     [Parameter] public List<Transporte> Transportes { get; set; } = new();
     [Parameter] public bool Disabled { get; set; }
-    /// <summary>Muestra el campo de kg totales del pedido (solo en la guía).</summary>
+    /// <summary>Muestra el campo de kg totales del pedido.</summary>
     [Parameter] public bool MostrarPeso { get; set; }
+    /// <summary>Los kg son obligatorios (la guía); en las etiquetas son opcionales.</summary>
+    [Parameter] public bool PesoObligatorio { get; set; } = true;
+
+    /// <summary>Avisa si la dirección no entra en la etiqueta 10 x 10 (en la guía no hace falta: la imprime completa).</summary>
+    [Parameter] public bool AvisoEtiqueta { get; set; } = true;
+    /// <summary>Marca en rojo los campos con error (se activa después de un intento fallido de imprimir / guardar).</summary>
+    [Parameter] public bool MarcarErrores { get; set; }
     /// <summary>Sección extra debajo del resumen del pedido (la guía muestra ahí la factura de Tango).</summary>
     [Parameter] public RenderFragment ChildContent { get; set; }
+    /// <summary>Sección extra al final, después de los bultos (las etiquetas muestran ahí los pedidos de la misma caja).</summary>
+    [Parameter] public RenderFragment ContenidoFinal { get; set; }
+    /// <summary>
+    /// Se cambió algún dato. Los cambios se hacen sobre Envio (que es del padre), pero Blazor solo redibuja este componente:
+    /// la guía lo usa para actualizar la tabla de pedidos, el contador de incompletos y los avisos.
+    /// </summary>
+    [Parameter] public EventCallback Cambio { get; set; }
+
+    Task NotificarCambio() => Cambio.InvokeAsync();
+
+    /// <summary>Dirección de una sucursal del cliente (Direccion: lo que se copia al campo; Texto: lo que se ve).</summary>
+    public record OpcionSucursal(string Direccion, string Texto);
+
+    List<OpcionSucursal> sucursales = new();
+    string sucursalElegida;
+
+    // Sucursales por cliente ya consultadas (la guía recrea el formulario al pasar de un pedido a otro): se reusan unos minutos
+    static readonly Dictionary<string, (DateTime Hora, List<OpcionSucursal> Lista)> cacheSucursales = new(StringComparer.OrdinalIgnoreCase);
+    static readonly TimeSpan VigenciaCache = TimeSpan.FromMinutes(10);
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (string.IsNullOrWhiteSpace(Envio?.CodCliente))
+            return;
+        string codCliente = Envio.CodCliente.Trim();
+        if (cacheSucursales.TryGetValue(codCliente, out var cache) && DateTime.Now - cache.Hora < VigenciaCache)
+        {
+            sucursales = cache.Lista;
+            return;
+        }
+        try
+        {
+            var lista = await ClientesService.GetSucursalesPorCliente(codCliente) ?? new();
+            // La habitual primero (el server ya las ordena así); sin repetidas ni vacías
+            sucursales = lista
+                .Select(s => (s.Habitual, Direccion: string.Join(", ", new[] { s.Direccion, s.Localidad, string.IsNullOrWhiteSpace(s.CodigoPostal) ? null : $"CP {s.CodigoPostal.Trim()}" }
+                                                                    .Where(x => !string.IsNullOrWhiteSpace(x)).Select(x => x.Trim()))))
+                .Where(s => !string.IsNullOrWhiteSpace(s.Direccion))
+                .GroupBy(s => s.Direccion, StringComparer.OrdinalIgnoreCase)
+                .Select(g => new OpcionSucursal(g.First().Direccion, g.Any(s => s.Habitual) ? $"{g.First().Direccion} (habitual)" : g.First().Direccion))
+                .ToList();
+            cacheSucursales[codCliente] = (DateTime.Now, sucursales);
+        }
+        catch (Exception)
+        {
+            // Es una ayuda: si falla, la dirección se escribe a mano como siempre
+            sucursales = new();
+        }
+    }
+
+    async Task ElegirSucursal()
+    {
+        if (string.IsNullOrWhiteSpace(sucursalElegida))
+            return;
+        Envio.DireccionEntrega = sucursalElegida;
+        sucursalElegida = null;     // vuelve a mostrar "Usar una sucursal..." (la elegida ya está en el campo)
+        await NotificarCambio();
+    }
 
     int TotalBultos => Envio.DetalleBultos.Sum(x => Math.Max(x.Cantidad, 0));
 
+    // Errores por campo (los mismos criterios que EnviosHelper.Validar), solo con MarcarErrores
+    string ErrorTransporte => MarcarErrores && string.IsNullOrWhiteSpace(Envio.CodTransporte) ? "Seleccioná el transporte." : null;
+
+    string ErrorDireccion =>
+        !MarcarErrores ? null
+        : string.IsNullOrWhiteSpace(Envio.DireccionEntrega) ? "Indicá la dirección de entrega."
+        : AvisoEtiqueta && Envio.DireccionEntrega.Trim().Length > EnviosHelper.MaxDireccionEtiqueta
+            ? $"No entra en la etiqueta: tiene {Envio.DireccionEntrega.Trim().Length} caracteres y el máximo es {EnviosHelper.MaxDireccionEtiqueta}. Abreviala."
+            : null;
+
+    string ErrorBultos =>
+        !MarcarErrores ? null
+        : !Envio.DetalleBultos.Any() ? "Cargá al menos un bulto."
+        : Envio.DetalleBultos.Any(b => string.IsNullOrWhiteSpace(b.TipoEmpaque)) ? "Hay filas sin tipo de empaque."
+        : Envio.DetalleBultos.Any(b => b.Cantidad <= 0) ? "La cantidad de cada tipo de empaque debe ser mayor a 0."
+        : TotalBultos > BultoExpedicion.MaxBultos ? $"No se pueden cargar más de {BultoExpedicion.MaxBultos} bultos."
+        : null;
+
+    string ErrorPeso =>
+        !MarcarErrores || !MostrarPeso ? null
+        : Envio.PesoTotalKg == null ? (PesoObligatorio ? "Indicá los kg totales del pedido." : null)
+        : Envio.PesoTotalKg <= 0 ? "Los kg tienen que ser mayores a 0."
+        : Envio.PesoTotalKg > BultoExpedicion.MaxPesoKg ? "Son demasiados kg: revisá el número."
+        : null;
+
     /// <summary>Si el tipo ya está cargado suma uno a esa fila; si no, agrega la fila con 1.</summary>
-    void Agregar(string tipo)
+    async Task Agregar(string tipo)
     {
         var existente = Envio.DetalleBultos.FirstOrDefault(x => x.TipoEmpaque == tipo);
         if (existente != null)
-            Sumar(existente, 1);
+            await Sumar(existente, 1);
         else if (TotalBultos < BultoExpedicion.MaxBultos)
+        {
             Envio.DetalleBultos.Add(new BultoExpedicion { TipoEmpaque = tipo, Cantidad = 1 });
+            await NotificarCambio();
+        }
     }
 
-    void Sumar(BultoExpedicion bulto, int cantidad)
+    async Task Sumar(BultoExpedicion bulto, int cantidad)
     {
         int nueva = bulto.Cantidad + cantidad;
         if (nueva >= 1 && (cantidad < 0 || TotalBultos < BultoExpedicion.MaxBultos))
+        {
             bulto.Cantidad = nueva;
+            await NotificarCambio();
+        }
+    }
+
+    async Task Quitar(BultoExpedicion bulto)
+    {
+        Envio.DetalleBultos.Remove(bulto);
+        await NotificarCambio();
     }
 }
