@@ -170,3 +170,49 @@ function ScrollGridToSelected(idGrid) {
         }
     }, 200)
 }
+
+// SCRUM-171: navegación con flechas / Enter entre los inputs .editable-cell de una grilla.
+// Se resuelve por fila y columna (no por índice global), así funciona con la grilla virtualizada
+// y sin ida y vuelta a .NET por cada tecla. Se registra una sola vez por grilla.
+function gridNavegacionTeclado(idGrid) {
+    window.__gridNavegacion = window.__gridNavegacion || {};
+    if (window.__gridNavegacion[idGrid]) return;
+    window.__gridNavegacion[idGrid] = true;
+
+    document.addEventListener('keydown', function (e) {
+        const t = e.target;
+        if (!t.classList || !t.classList.contains('editable-cell')) return;
+        const grid = document.getElementById(idGrid);
+        if (!grid || !grid.contains(t)) return;
+        const k = e.key;
+        if (!['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Enter'].includes(k)) return;
+        e.preventDefault();
+
+        const sel = 'input.editable-cell:not([disabled])';
+        const fila = t.closest('tr');
+        const enFila = Array.from(fila.querySelectorAll(sel));
+        const col = enFila.indexOf(t);
+        let destino = null;
+
+        if (k === 'ArrowRight') destino = enFila[col + 1] || null;
+        else if (k === 'ArrowLeft') destino = col > 0 ? enFila[col - 1] : null;
+        else {
+            const sube = k === 'ArrowUp';
+            let r = sube ? fila.previousElementSibling : fila.nextElementSibling;
+            while (r && !destino) {
+                const inputs = r.querySelectorAll(sel);
+                if (inputs.length) destino = inputs[Math.min(col, inputs.length - 1)];
+                r = sube ? r.previousElementSibling : r.nextElementSibling;
+            }
+        }
+
+        if (destino) {
+            destino.focus();
+            destino.select();
+            destino.scrollIntoView({ block: 'nearest' });
+        } else if (k === 'Enter') {
+            // Última fila: confirmar el valor igual
+            t.dispatchEvent(new Event('change', { bubbles: true }));
+        }
+    });
+}

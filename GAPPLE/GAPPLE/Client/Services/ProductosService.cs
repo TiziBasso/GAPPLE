@@ -135,6 +135,16 @@ namespace GAPPLE.Client.Services
                 return null;
         }
 
+        /// <summary>SCRUM-171: catálogo completo (orden comercial) con precio y bonificación del cliente.</summary>
+        public async ValueTask<List<ProductoOrden>> GetCatalogoOrden(string codListaPrecio, string codCliente)
+        {
+            var response = await HttpClient.GetAsync($"{REQUEST_URI_BASE}/catalogoorden?codListaPrecio={WebUtility.UrlEncode(codListaPrecio)}&codCliente={WebUtility.UrlEncode(codCliente)}");
+            if (response.StatusCode == HttpStatusCode.OK)
+                return await response.Content.ReadFromJsonAsync<List<ProductoOrden>>() ?? new();
+            else
+                return new();
+        }
+
         public async ValueTask<List<ProductosComplementos>> GetProductosComplementos()
         {
             var response = await HttpClient.GetAsync($"{REQUEST_URI_BASE}/complementos");

@@ -86,6 +86,17 @@ namespace GAPPLE.Server.Data
             return dt;
         }
 
+        /// <summary>SCRUM-171: catálogo completo de SKUs activos para la carga manual de órdenes.</summary>
+        public DataTable GetProductosCatalogoOrden(string codListaPrecios)
+        {
+            using SqlConnection cnn = new(ConnectionString);
+            using SqlCommand cmd = new("prc_get_ProductosCatalogoOrden", cnn) { CommandType = CommandType.StoredProcedure };
+            cmd.Parameters.AddWithValue("@pCodListaPrecio", codListaPrecios);
+            DataTable dt = new();
+            new SqlDataAdapter(cmd).Fill(dt);
+            return dt;
+        }
+
         public void EditarProducto(string idProducto, bool pasivo, int orden, int? ordenDeposito)
         {
             SqlConnection cnn = new(ConnectionString);
