@@ -15,7 +15,7 @@ namespace GAPPLE.Server.Data
         public DA_ExpedicionEnvios(string connectionString) => ConnectionString = connectionString;
 
         /// <param name="fase">1 = Preparados, 2 = Facturados, null = las dos.</param>
-        public DataTable ObtenerEnvios(int? fase, DateTime? desde, DateTime? hasta, string orden, string ordenCompra, string cliente, int? guia = null)
+        public DataTable ObtenerEnvios(int? fase, DateTime? desde, DateTime? hasta, string orden, string ordenCompra, string cliente)
         {
             DataTable dt = new();
             using SqlConnection cnn = new(ConnectionString);
@@ -28,7 +28,6 @@ namespace GAPPLE.Server.Data
             if (!string.IsNullOrWhiteSpace(orden)) cmd.Parameters.AddWithValue("@pOrden", orden.Trim());
             if (!string.IsNullOrWhiteSpace(ordenCompra)) cmd.Parameters.AddWithValue("@pOrdenCompra", ordenCompra.Trim());
             if (!string.IsNullOrWhiteSpace(cliente)) cmd.Parameters.AddWithValue("@pCliente", cliente.Trim());
-            if (guia != null) cmd.Parameters.Add("@pGuia", SqlDbType.Int).Value = guia.Value;
             new SqlDataAdapter(cmd).Fill(dt);
             return dt;
         }

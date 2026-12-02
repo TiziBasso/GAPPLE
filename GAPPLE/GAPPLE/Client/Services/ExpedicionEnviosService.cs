@@ -25,11 +25,8 @@ namespace GAPPLE.Client.Services
             SesionDTO = sesionDTO;
         }
 
-        /// <summary>
-        /// Pedidos de la fase (1 = Preparados, 2 = Facturados). guia: los de esa guía vigente. null si falló la consulta.
-        /// </summary>
-        public async ValueTask<List<EnvioExpedicion>> GetEnvios(int fase, DateTime? desde, DateTime? hasta, string orden, string ordenCompra, string cliente,
-                                                                int? guia = null)
+        /// <summary>Pedidos de la fase (1 = Preparados, 2 = Facturados). null si falló la consulta.</summary>
+        public async ValueTask<List<EnvioExpedicion>> GetEnvios(int fase, DateTime? desde, DateTime? hasta, string orden, string ordenCompra, string cliente)
         {
             Dictionary<string, object> query = new() { ["fase"] = fase };
             if (desde != null) query["desde"] = desde.Value.ToString("yyyy-MM-dd");
@@ -37,7 +34,6 @@ namespace GAPPLE.Client.Services
             if (!string.IsNullOrWhiteSpace(orden)) query["orden"] = orden.Trim();
             if (!string.IsNullOrWhiteSpace(ordenCompra)) query["ordenCompra"] = ordenCompra.Trim();
             if (!string.IsNullOrWhiteSpace(cliente)) query["cliente"] = cliente.Trim();
-            if (guia != null) query["guia"] = guia.Value;
 
             string uri = $"{URI_BASE}?{string.Join("&", query.Select(x => $"{x.Key}={Uri.EscapeDataString(x.Value.ToString())}"))}";
             var response = await Enviar(() => HttpClient.GetAsync(uri));

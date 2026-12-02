@@ -7,9 +7,8 @@ namespace GAPPLE.Client.Components.Expedicion.Envios
 {
     /// <summary>Resultado de los modales de etiquetas y guía.</summary>
     /// <param name="Envio">La orden como quedó guardada.</param>
-    /// <param name="PasarAGuia">Se eligió "Pasar a Guía": los datos quedaron guardados para la guía (se genera en Facturados).</param>
     /// <param name="Impresas">Se imprimieron etiquetas y se registró la impresión en este modal (no al cancelar).</param>
-    public record ResultadoEnvioModal(EnvioExpedicion Envio, bool PasarAGuia = false, bool Impresas = false);
+    public record ResultadoEnvioModal(EnvioExpedicion Envio, bool Impresas = false);
 
     /// <summary>Resultado del modal de guía cuando cambió algo: la pantalla lo notifica y refresca la grilla.</summary>
     public record ResultadoGuiaModal(NotificationSeverity Severidad, string Titulo, string Detalle);

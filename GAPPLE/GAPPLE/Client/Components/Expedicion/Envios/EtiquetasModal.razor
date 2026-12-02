@@ -1,12 +1,13 @@
 @* Etiquetas de envío 10 x 10 cm (SCRUM-163 / 164): se confirma transporte y dirección, se cargan los bultos (y, si se
    saben, los kg para la guía) y se imprimen: directo desde el primer paso o mirando antes la vista previa (una etiqueta
-   por bulto, numeradas 1/N). "Pasar a Guía" guarda lo cargado para la guía de remisión, que se genera en Facturados.
+   por bulto, numeradas 1/N). Lo cargado (transporte, dirección, bultos, kg) queda guardado al imprimir y lo usa después
+   la guía de remisión, que se genera en Facturados.
    Reimprimir abre directo en la vista previa y deja elegir qué etiquetas reponer (desde / hasta).
    Se pueden agregar otros pedidos preparados del mismo cliente que viajan en las mismas cajas (sección plegable al final):
    salen en las etiquetas y van juntos en la guía. Si cambian los pedidos de la caja, las etiquetas impresas antes quedan
    sin efecto y el modal lo avisa.
    En Facturados (pedido ya facturado, por ejemplo si se facturó antes de rotularlo o hay que reponer una etiqueta) se
-   rotula igual pero sin la sección de la caja ni "Pasar a Guía" (la guía se genera desde la grilla); si el pedido ya está
+   rotula igual pero sin la sección de la caja (la caja se arma antes de facturar); si el pedido ya está
    en una guía vigente sus datos no se cambian (son los de la guía): solo se imprimen.
    Cancelar con datos sin guardar pide confirmación.
    Cierra con un ResultadoEnvioModal (o null si se cancela sin haber guardado nada). Dentro del modal no se abren diálogos
@@ -238,11 +239,6 @@
     {
         <RadzenButton Text="Cancelar" ButtonStyle="ButtonStyle.Base" Variant="Variant.Text" Click="Cancelar" Disabled="@(guardando || confirmando)" />
         <RadzenStack Orientation="Orientation.Horizontal" Gap="0.5rem">
-            @if (!Envio.EsFacturado)
-            {
-                <RadzenButton Text="Pasar a Guía" Icon="arrow_circle_right" ButtonStyle="ButtonStyle.Success" Variant="Variant.Outlined"
-                              Click="PasarAGuia" IsBusy="pasandoAGuia" Disabled="guardando" title="Guarda los datos para la guía de remisión (se genera en Facturados)" />
-            }
             <RadzenButton Text="Vista previa" Icon="visibility" ButtonStyle="ButtonStyle.Primary" Variant="Variant.Outlined" Click="GenerarVistaPrevia" Disabled="guardando" />
             <RadzenButton Text="@TextoImprimir(TotalBultos)" Icon="print" ButtonStyle="ButtonStyle.Primary" Click="ImprimirDirecto" IsBusy="imprimiendo"
                           Disabled="@(guardando || errorEmpresa != null)" title="Guarda los datos e imprime una etiqueta por bulto" />
@@ -256,11 +252,6 @@
             <RadzenButton Text="@(SoloLectura ? "Ver datos" : "Volver a editar")" Icon="arrow_back" ButtonStyle="ButtonStyle.Base" Variant="Variant.Text" Click="VolverAEditar" Disabled="guardando" />
         </RadzenStack>
         <RadzenStack Orientation="Orientation.Horizontal" Gap="0.5rem">
-            @if (!Envio.EsFacturado)
-            {
-                <RadzenButton Text="Pasar a Guía" Icon="arrow_circle_right" ButtonStyle="ButtonStyle.Success" Variant="Variant.Outlined"
-                              Click="PasarAGuia" IsBusy="pasandoAGuia" Disabled="guardando" title="Guarda los datos para la guía de remisión (se genera en Facturados)" />
-            }
             <RadzenButton Text="@TextoImprimir(EtiquetasAImprimir.Count)" Icon="print"
                           ButtonStyle="ButtonStyle.Primary" Click="ImprimirVistaPrevia" IsBusy="imprimiendo" Disabled="@(guardando || errorEmpresa != null || !EtiquetasAImprimir.Any())" />
         </RadzenStack>
@@ -301,12 +292,10 @@
     // Aviso que no es un error (no se imprimió, no se pudo registrar): se puede reintentar
     string aviso;
     string errorEmpresa;
-    bool vistaPrevia, imprimiendo, pasandoAGuia, marcarErrores, cajaAbierta;
-    // La última validación fue para imprimir etiquetas (la dirección tiene que entrar) o para "Pasar a Guía"
-    bool validaEtiqueta = true;
+    bool vistaPrevia, imprimiendo, marcarErrores, cajaAbierta;
     // Las etiquetas salieron pero falló el registro: se reintenta solo el registro, sin gastar otro juego
     bool impresionSinRegistrar;
-    bool guardando => imprimiendo || pasandoAGuia;
+    bool guardando => imprimiendo;
     string idImpresion;
     // Lo último que quedó guardado (aunque no se haya registrado la impresión): al cancelar se devuelve para refrescar la fila
     EnvioExpedicion guardado;
@@ -417,7 +406,7 @@
         aviso = null;
         // Ya se intentó: los errores se actualizan mientras se corrige. Si no, los que quedaban (del server, el tope de
         // pedidos de la caja) ya no corresponden
-        errores = marcarErrores ? EnviosHelper.Validar(envio, etiqueta: validaEtiqueta) : new();
+        errores = marcarErrores ? EnviosHelper.Validar(envio, etiqueta: true) : new();
     }
 
     void AgregarPedido()
@@ -441,12 +430,10 @@
         AlCambiar();
     }
 
-    /// <param name="etiqueta">Se van a imprimir etiquetas: la dirección tiene que entrar en la etiqueta. "Pasar a Guía" no
-    /// imprime nada y la guía muestra la dirección completa.</param>
-    async Task<bool> Validar(bool etiqueta = true)
+    /// <summary>Datos completos para imprimir (la dirección tiene que entrar en la etiqueta).</summary>
+    async Task<bool> Validar()
     {
-        validaEtiqueta = etiqueta;
-        errores = EnviosHelper.Validar(envio, etiqueta: etiqueta);
+        errores = EnviosHelper.Validar(envio, etiqueta: true);
         aviso = null;
         if (!errores.Any())
             return true;
@@ -591,30 +578,6 @@
         {
             imprimiendo = false;
         }
-    }
-
-    async Task PasarAGuia()
-    {
-        if (guardando || !await Validar(etiqueta: false))
-            return;
-
-        pasandoAGuia = true;
-        Response response;
-        try
-        {
-            response = await ExpedicionEnviosService.Guardar(envio, null);
-        }
-        finally
-        {
-            pasandoAGuia = false;
-        }
-        if (!response.IsOk)
-        {
-            errores = EnviosHelper.Errores(response);
-            return;
-        }
-
-        DialogService.Close(new ResultadoEnvioModal((EnvioExpedicion)response.Data, PasarAGuia: true));
     }
 
     /// <summary>Si hay datos sin guardar pregunta antes de descartarlos.</summary>

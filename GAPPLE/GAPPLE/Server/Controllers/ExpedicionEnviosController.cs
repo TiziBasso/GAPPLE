@@ -26,18 +26,15 @@ namespace GAPPLE.Server.Controllers
             DefaultConnectionString = configuration.GetConnectionString("DefaultConnection");
         }
 
-        /// <summary>
-        /// Pedidos de la fase indicada. A los facturados se les agrega la factura de Tango. guia: número de una guía vigente
-        /// (para encontrarla sin saber sus pedidos).
-        /// </summary>
+        /// <summary>Pedidos de la fase indicada. A los facturados se les agrega la factura de Tango.</summary>
         [HttpGet]
-        public IActionResult GetEnvios(int? fase, DateTime? desde, DateTime? hasta, string orden, string ordenCompra, string cliente, int? guia = null)
+        public IActionResult GetEnvios(int? fase, DateTime? desde, DateTime? hasta, string orden, string ordenCompra, string cliente)
         {
             try
             {
                 DA_ExpedicionEnvios da = new(DefaultConnectionString);
                 List<EnvioExpedicion> envios;
-                using (DataTable dt = da.ObtenerEnvios(fase, desde, hasta, orden, ordenCompra, cliente, guia))
+                using (DataTable dt = da.ObtenerEnvios(fase, desde, hasta, orden, ordenCompra, cliente))
                     envios = dt.Rows.Cast<DataRow>().Select(Mapear).ToList();
 
                 AgregarFacturas(da, envios.Where(x => x.EsFacturado).ToList());
@@ -83,7 +80,7 @@ namespace GAPPLE.Server.Controllers
         }
 
         /// <summary>
-        /// Guarda transporte, dirección y bultos. impresion: vacío = solo guardar (Pasar a Guía), "E" = etiquetas impresas.
+        /// Guarda transporte, dirección y bultos. impresion: vacío = solo guardar (antes de imprimir), "E" = etiquetas impresas.
         /// fase: la de la fila (ver GetEnvio). Devuelve la orden actualizada.
         /// </summary>
         [HttpPost("{orden}")]

@@ -104,15 +104,13 @@ GO
 -- Pedidos de la pantalla, una fila por orden (el pedido F y el X juntos, igual que prc_get_PedidosCabeceraExpedicion).
 -- Transporte y direccion: los confirmados en Expedicion; si todavia no se cargaron, los del pedido.
 -- @pFase: 1 = Preparados, 2 = Facturados, NULL = las dos. Desde / Hasta filtran por la fecha de alta del pedido.
--- @pGuia: numero de una guia vigente (para encontrarla sin saber sus pedidos).
 CREATE OR ALTER PROCEDURE [dbo].[prc_get_ExpedicionEnvios]
     @pFase         INT = NULL,
     @pDesde        DATE = NULL,
     @pHasta        DATE = NULL,
     @pOrden        NVARCHAR(20) = NULL,
     @pOrdenCompra  NVARCHAR(100) = NULL,
-    @pCliente      NVARCHAR(100) = NULL,
-    @pGuia         INT = NULL
+    @pCliente      NVARCHAR(100) = NULL
 AS
 BEGIN
     SET NOCOUNT ON;
@@ -160,7 +158,6 @@ BEGIN
       AND (@pOrden IS NULL OR RIGHT(PC1.CodigoOrden, 8) LIKE '%' + @pOrden + '%')
       AND (@pOrdenCompra IS NULL OR PC1.Observaciones LIKE '%' + @pOrdenCompra + '%')
       AND (@pCliente IS NULL OR C.RazonSocial LIKE '%' + @pCliente + '%' OR PC1.CodigoCliente LIKE '%' + @pCliente + '%')
-      AND (@pGuia IS NULL OR G.Numero = @pGuia)
     ORDER BY PC1.IdPedido DESC;
 END
 GO
