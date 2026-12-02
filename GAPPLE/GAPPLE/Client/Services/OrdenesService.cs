@@ -452,5 +452,25 @@ namespace GAPPLE.Client.Services
                 return new(HttpStatusCode.InternalServerError);
             }
         }
+
+        /// <summary>
+        /// Genera el .xlsx con las filas/columnas de la grilla de órdenes que se le pasan. Null si falla.
+        /// </summary>
+        public async ValueTask<byte[]?> ExportarExcel(ExportarGrillaRequest request)
+        {
+            try
+            {
+                var response = await HttpClient.PostAsJsonAsync($"{URI_BASE}/excel", request);
+                if (response.StatusCode == HttpStatusCode.OK)
+                    return await response.Content.ReadAsByteArrayAsync();
+
+                Logger.LogError("ExportarExcel: {status} {body}", response.StatusCode, await response.Content.ReadAsStringAsync());
+            }
+            catch (Exception ex)
+            {
+                Logger.LogError(ex, "ExportarExcel");
+            }
+            return null;
+        }
     }
 }

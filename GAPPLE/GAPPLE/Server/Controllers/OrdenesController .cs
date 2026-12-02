@@ -334,6 +334,27 @@ namespace GAPPLE.Server.Controllers
             }
         }
 
+        /// <summary>
+        /// Genera el .xlsx de la grilla de órdenes con las filas y columnas que el usuario tiene
+        /// filtradas/visibles en pantalla (las arma el cliente).
+        /// </summary>
+        [HttpPost("excel")]
+        public IActionResult ExportarExcel(GAPPLE.Shared.Requests.ExportarGrillaRequest request)
+        {
+            try
+            {
+                if (request?.Columnas == null || request.Columnas.Count == 0)
+                    return BadRequest("No hay columnas visibles para exportar");
+
+                var archivo = GAPPLE.Server.Helpers.ExcelGrilla.Generar(request);
+                return File(archivo, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+            }
+            catch (Exception ex)
+            {
+                return StatusCode(500, ex.Message);
+            }
+        }
+
         [HttpPost]
         public IActionResult PostPedido(Orden pedido)
         {

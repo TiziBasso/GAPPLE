@@ -3,6 +3,7 @@
 @using GAPPLE.Client.Components.Ordenes.Informes
 @using GAPPLE.Client.Extensiones
 @using GAPPLE.Shared.Helpers
+@using GAPPLE.Shared.Requests
 @using Microsoft.AspNetCore.Components.Authorization
 @using Newtonsoft.Json
 @using System.Globalization
@@ -85,6 +86,8 @@
     <RadzenStack Orientation=Orientation.Horizontal Gap="10px" class="rz-mb-1 rz-mt-3">
         <RadzenButton Text="Agregar orden" Icon="add" ButtonStyle="ButtonStyle.Secondary" Size=ButtonSize.Small Click="NuevaOrden" Visible=@(alta) />
         <RadzenButton Text="Agregar orden por excel" Icon="attach_file_add" ButtonStyle="ButtonStyle.Info" Size=ButtonSize.Small Click="NuevaOrdenPorArchivo" Visible=@(alta) />
+        <RadzenButton Text="Exportar a Excel" Icon="download" ButtonStyle="ButtonStyle.Success" Size=ButtonSize.Small Click="Export"
+                      IsBusy=exportando BusyText="Exportando..." Disabled=@(isLoading || !lstOrdenes.Any()) />
     </RadzenStack>
 
     <RadzenDataGrid @ref="grid" Data="lstOrdenes" @bind-Settings=Settings AllowFiltering="true" FilterMode="FilterMode.Simple" AllowSorting="true"
@@ -542,17 +545,80 @@ else
         Resumen = null;
     }
 
+    bool exportando;
+
+    /// <summary>
+    /// Cómo se exporta cada columna de la grilla (por Property): tipo de celda y valor.
+    /// Las columnas con Template replican el texto que se ve en pantalla.
+    /// </summary>
+    static readonly Dictionary<string, (TipoColumnaExcel Tipo, Func<Orden, object> Valor)> columnasExcel = new()
+    {
+        [nameof(Orden.Id)] = (TipoColumnaExcel.Entero, o => o.Id),
+        [nameof(Orden.Presupuesto)] = (TipoColumnaExcel.Texto, o => o.Presupuesto ? "SI" : "NO"),
+        [nameof(Orden.Creacion)] = (TipoColumnaExcel.Fecha, o => o.Creacion),
+        [nameof(Orden.CodigoTangoNormal)] = (TipoColumnaExcel.Texto, o => o.CodigoTangoNormal ?? "NO"),
+        [nameof(Orden.CodigoTangoProbador)] = (TipoColumnaExcel.Texto, o => o.CodigoTangoProbador ?? "NO"),
+        [nameof(Orden.CodigoTangoObsequio)] = (TipoColumnaExcel.Texto, o => o.CodigoTangoObsequio ?? "NO"),
+        [nameof(Orden.TieneProbadores)] = (TipoColumnaExcel.Texto, o => o.TieneProbadores ? $"SI ({o.CantidadProbadores})" : "NO"),
+        [nameof(Orden.Unidades)] = (TipoColumnaExcel.Entero, o => o.Unidades),
+        [nameof(Orden.ImporteTotal)] = (TipoColumnaExcel.Importe, o => o.ImporteTotal),
+        [nameof(Orden.FechaEntrega)] = (TipoColumnaExcel.Fecha, o => o.FechaEntrega),
+    };
+
+    static string ValorExcel(object valor) => valor switch
+    {
+        null => null,
+        DateTime d => d.ToString("s", CultureInfo.InvariantCulture),
+        IFormattable f => f.ToString(null, CultureInfo.InvariantCulture),
+        _ => valor.ToString()
+    };
+
+    /// <summary>
+    /// Exporta exactamente lo que se ve: filas que quedan tras los filtros (panel superior + cabecera, con el orden actual)
+    /// y columnas visibles en el selector, sin las columnas de botones de acción.
+    /// </summary>
     public async Task Export()
     {
-        // RadzenDialogService.OpenBusy("Exportando...");
-        // await ExcelService.ExportProductos(productos, new Query()
-        //     {
-        //         OrderBy = refGrid.Query.OrderBy,
-        //         Filter = refGrid.Query.Filter,
-        //         Select = string.Join(",", refGrid.ColumnsCollection.Where(c => c.GetVisible() && !string.IsNullOrEmpty(c.Property))
-        //                                                                 .Select(c => c.Property.Contains(".") ? $"{c.Property} as {c.Property.Replace(".", "_")}" : c.Property))
-        //     });
-        // RadzenDialogService.CloseDialog();
+        var columnas = grid.ColumnsCollection
+            .Where(c => c.Pickable && c.GetVisible() && !string.IsNullOrEmpty(c.Property))
+            .ToList();
+
+        if (!columnas.Any())
+        {
+            NotificationService.Notify(NotificationSeverity.Info, MensajesHelper.Title, "No hay columnas visibles para exportar");
+            return;
+        }
+
+        var filas = grid.View.ToList();
+        if (!filas.Any())
+        {
+            NotificationService.Notify(NotificationSeverity.Info, MensajesHelper.Title, "No hay órdenes para exportar con los filtros actuales");
+            return;
+        }
+
+        var extractores = columnas.Select(c =>
+        {
+            if (columnasExcel.TryGetValue(c.Property, out var def))
+                return def;
+            var prop = typeof(Orden).GetProperty(c.Property);
+            return (TipoColumnaExcel.Texto, (Func<Orden, object>)(o => prop?.GetValue(o)));
+        }).ToList();
+
+        ExportarGrillaRequest request = new()
+        {
+            NombreHoja = "Ordenes",
+            Columnas = columnas.Select((c, i) => new ExportarGrillaColumna { Titulo = c.Title ?? c.Property, Tipo = extractores[i].Item1 }).ToList(),
+            Filas = filas.Select(o => extractores.Select(e => ValorExcel(e.Item2(o))).ToList()).ToList()
+        };
+
+        exportando = true;
+        var archivo = await OrdenesService.ExportarExcel(request);
+        exportando = false;
+
+        if (archivo == null)
+            NotificationService.Notify(NotificationSeverity.Error, MensajesHelper.Title, MensajesHelper.ErrorSummary500);
+        else
+            await JSFunction.DownloadFile(archivo, $"Ordenes_Zentra_{DateTime.Today:dd-MM-yyyy}.xlsx");
     }
 
     public async Task OnCambiarListaOrden(Orden orden)
