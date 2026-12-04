@@ -319,10 +319,11 @@ else
         }
 
         stock = datos;
+        // El server ya manda los productos agrupados por marca en el orden de la carga de pedidos:
+        // Distinct conserva ese orden de aparicion.
         marcas = [.. stock.Select(x => x.Marca)
                           .Where(x => !string.IsNullOrWhiteSpace(x))
-                          .Distinct()
-                          .OrderBy(x => x)];
+                          .Distinct()];
 
         if (marcaSeleccionada != null && !marcas.Contains(marcaSeleccionada))
             marcaSeleccionada = null;
