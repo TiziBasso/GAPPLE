@@ -46,6 +46,6 @@
         else if (response.IsBadRequest && response.Errors != null)
             error = string.Join(" ", response.Errors.SelectMany(x => x.Value));
         else
-            error = "Ocurrió un error inesperado. Por favor contacte a sistemas.";
+            error = (response.IsInternalServerError ? null : response.Message) ?? "Ocurrió un error inesperado. Por favor contacte a sistemas.";
     }
 }

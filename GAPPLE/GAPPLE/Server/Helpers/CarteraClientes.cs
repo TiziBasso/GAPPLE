@@ -13,12 +13,14 @@ namespace GAPPLE.Server.Helpers
     {
         public const int PerfilAdministrador = 1;
 
+        /// <summary>Administradores habilitados (los dados de baja no cuentan: no ven clientes ni se usan para consultarlos).</summary>
         public static HashSet<int> IdsAdministradores(string connectionString)
         {
             DA_Seguridad daS = new(connectionString);
             using DataTable dt = daS.GetUsuarios(null, null, null, PerfilAdministrador, null);
             return dt.Rows.Cast<DataRow>()
-                .Where(r => Convert.ToInt32(r["IdPerfil"]) == PerfilAdministrador)
+                .Where(r => Convert.ToInt32(r["IdPerfil"]) == PerfilAdministrador
+                         && r["Habilitado"] != DBNull.Value && Convert.ToBoolean(r["Habilitado"]))
                 .Select(r => Convert.ToInt32(r["IdUsuario"]))
                 .ToHashSet();
         }

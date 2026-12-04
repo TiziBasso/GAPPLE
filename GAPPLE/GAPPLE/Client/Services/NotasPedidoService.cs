@@ -1,4 +1,5 @@
 using GAPPLE.Client.Entities;
+using GAPPLE.Client.Helpers;
 using GAPPLE.Shared.Model;
 using GAPPLE.Shared.Requests;
 using System.Net;
@@ -9,6 +10,7 @@ namespace GAPPLE.Client.Services
     /// <summary>
     /// Notas de pedido en PDF que los vendedores mandan a sus clientes. Las mismas para todos: las cargan los administradores y
     /// las descargan los vendedores sin restricción.
+    /// Los métodos no lanzan ante errores de conexión: devuelven null / false / un Response no OK.
     /// </summary>
     public class NotasPedidoService
     {
@@ -25,8 +27,8 @@ namespace GAPPLE.Client.Services
         /// <summary>Todas las notas (sin el PDF). null si falló la consulta.</summary>
         public async ValueTask<List<NotaPedido>> GetNotas()
         {
-            var response = await HttpClient.GetAsync(URI_BASE);
-            return response.StatusCode == HttpStatusCode.OK
+            var response = await Enviar(() => HttpClient.GetAsync(URI_BASE));
+            return response?.StatusCode == HttpStatusCode.OK
                 ? await response.Content.ReadFromJsonAsync<List<NotaPedido>>() ?? new()
                 : null;
         }
@@ -35,7 +37,10 @@ namespace GAPPLE.Client.Services
         public async ValueTask<Response> Guardar(NotaPedidoArchivoRequest request)
         {
             request.Usuario = SesionDTO.Nombre;
-            var response = await HttpClient.PostAsJsonAsync(URI_BASE, request);
+            var response = await Enviar(() => HttpClient.PostAsJsonAsync(URI_BASE, request));
+            if (response == null)
+                return new(HttpStatusCode.ServiceUnavailable, MensajesHelper.HttpRequestException);
+
             if (response.StatusCode == HttpStatusCode.OK)
                 return new(response.StatusCode, (object)await response.Content.ReadFromJsonAsync<int>());
 
@@ -44,14 +49,17 @@ namespace GAPPLE.Client.Services
 
         public async ValueTask<bool> Eliminar(int idNotaPedido)
         {
-            var response = await HttpClient.DeleteAsync($"{URI_BASE}/{idNotaPedido}");
-            return response.IsSuccessStatusCode;
+            var response = await Enviar(() => HttpClient.DeleteAsync($"{URI_BASE}/{idNotaPedido}"));
+            return response?.IsSuccessStatusCode == true;
         }
 
         /// <summary>El PDF. DataBytes: el archivo; Message: su nombre.</summary>
         public async ValueTask<Response> GetArchivo(int idNotaPedido)
         {
-            var response = await HttpClient.GetAsync($"{URI_BASE}/{idNotaPedido}/archivo");
+            var response = await Enviar(() => HttpClient.GetAsync($"{URI_BASE}/{idNotaPedido}/archivo"));
+            if (response == null)
+                return new(HttpStatusCode.ServiceUnavailable, MensajesHelper.HttpRequestException);
+
             if (response.StatusCode != HttpStatusCode.OK)
                 return new(response.StatusCode);
 
@@ -60,6 +68,17 @@ namespace GAPPLE.Client.Services
             {
                 Message = (disposition?.FileNameStar ?? disposition?.FileName)?.Trim('"')
             };
+        }
+
+        /// <summary>Ejecuta el request; null si no hubo conexión o se agotó el tiempo.</summary>
+        private static async Task<HttpResponseMessage> Enviar(Func<Task<HttpResponseMessage>> request)
+        {
+            try
+            {
+                return await request();
+            }
+            catch (HttpRequestException) { return null; }
+            catch (TaskCanceledException) { return null; }
         }
     }
 }

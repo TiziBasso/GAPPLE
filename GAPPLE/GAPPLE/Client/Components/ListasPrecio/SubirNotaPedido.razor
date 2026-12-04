@@ -111,10 +111,19 @@
             return;
         }
 
-        using var stream = e.File.OpenReadStream(maxAllowedSize: NotaPedido.MaxBytesArchivo);
-        using var ms = new MemoryStream();
-        await stream.CopyToAsync(ms);
-        var bytes = ms.ToArray();
+        byte[] bytes;
+        try
+        {
+            using var stream = e.File.OpenReadStream(maxAllowedSize: NotaPedido.MaxBytesArchivo);
+            using var ms = new MemoryStream();
+            await stream.CopyToAsync(ms);
+            bytes = ms.ToArray();
+        }
+        catch (IOException)
+        {
+            errores.Add("No se pudo leer el archivo. Volvé a seleccionarlo.");
+            return;
+        }
 
         // Los PDF empiezan con "%PDF-" (el server lo vuelve a validar)
         if (bytes.Length < 5 || bytes[0] != '%' || bytes[1] != 'P' || bytes[2] != 'D' || bytes[3] != 'F' || bytes[4] != '-')
@@ -147,14 +156,21 @@
 
         guardando = true;
         errores = new();
-        var response = await NotasPedidoService.Guardar(new NotaPedidoArchivoRequest
+        Response response;
+        try
         {
-            IdNotaPedido = destino?.IdNotaPedido,
-            Nombre = nombre.Trim(),
-            NombreArchivo = nombreArchivo,
-            Archivo = archivo
-        });
-        guardando = false;
+            response = await NotasPedidoService.Guardar(new NotaPedidoArchivoRequest
+            {
+                IdNotaPedido = destino?.IdNotaPedido,
+                Nombre = nombre.Trim(),
+                NombreArchivo = nombreArchivo,
+                Archivo = archivo
+            });
+        }
+        finally
+        {
+            guardando = false;
+        }
 
         if (response.IsOk)
         {
@@ -164,7 +180,7 @@
         else if (response.IsBadRequest && response.Errors != null)
             errores = response.Errors.SelectMany(x => x.Value).ToList();
         else
-            RadzenDialogService.NotifyInternalServerError();
+            errores = new() { (response.IsInternalServerError ? null : response.Message) ?? "Ocurrió un error inesperado al guardar. Intentá de nuevo o contactá a sistemas." };
     }
 
     async Task Cancelar() => await OnCancelar.InvokeAsync();

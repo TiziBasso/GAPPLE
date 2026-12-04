@@ -88,7 +88,7 @@ function Imprimir(componentId) {
         var iframe = document.createElement('iframe');
         document.body.appendChild(iframe);
         var doc = iframe.contentWindow.document;
-        doc.write('<html><head><title>Impresión</title></head><body>' + contenido + '</body></html>');
+        doc.write('<html><head><title>Impresi\u00f3n</title></head><body>' + contenido + '</body></html>');
         doc.close();
         iframe.contentWindow.print();
         iframe.remove();
@@ -443,3 +443,9 @@ document.addEventListener('beforeinput', function (e) {
         }
     }
 });
+// Lleva a la vista el primer elemento que coincide con el selector (sin mover la pagina si ya se ve)
+function scrollIntoViewSelector(selector) {
+    var el = document.querySelector(selector);
+    if (el != null)
+        el.scrollIntoView({ block: 'nearest' });
+}
