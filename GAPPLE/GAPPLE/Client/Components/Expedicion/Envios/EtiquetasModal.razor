@@ -1,7 +1,17 @@
-@* Etiquetas de envío 10 x 10 cm (SCRUM-163 / 164): se confirma transporte y dirección, se cargan los bultos, se ve la
-   vista previa (una etiqueta por bulto, numeradas 1/N) y se imprimen. "Pasar a Guía" guarda lo cargado y abre la guía.
-   Cierra con un ResultadoEnvioModal (o null si se cancela). Dentro del modal no se abren diálogos de "Cargando": al
-   cerrarse completarían la tarea del modal. *@
+@* Etiquetas de envío 10 x 10 cm (SCRUM-163 / 164): se confirma transporte y dirección, se cargan los bultos (y, si se
+   saben, los kg para la guía) y se imprimen: directo desde el primer paso o mirando antes la vista previa (una etiqueta
+   por bulto, numeradas 1/N). Lo cargado (transporte, dirección, bultos, kg) queda guardado al imprimir y lo usa después
+   la guía de remisión, que se genera en Facturados.
+   Reimprimir abre directo en la vista previa y deja elegir qué etiquetas reponer (desde / hasta).
+   Se pueden agregar otros pedidos preparados del mismo cliente que viajan en las mismas cajas (sección plegable al final):
+   salen en las etiquetas y van juntos en la guía. Si cambian los pedidos de la caja, las etiquetas impresas antes quedan
+   sin efecto y el modal lo avisa.
+   En Facturados (pedido ya facturado, por ejemplo si se facturó antes de rotularlo o hay que reponer una etiqueta) se
+   rotula igual pero sin la sección de la caja (la caja se arma antes de facturar); si el pedido ya está
+   en una guía vigente sus datos no se cambian (son los de la guía): solo se imprimen.
+   Cancelar con datos sin guardar pide confirmación.
+   Cierra con un ResultadoEnvioModal (o null si se cancela sin haber guardado nada). Dentro del modal no se abren diálogos
+   de "Cargando": al cerrarse completarían la tarea del modal. *@
 
 @inject ExpedicionEnviosService ExpedicionEnviosService
 @inject DialogService DialogService
@@ -11,7 +21,7 @@
 <div style="font-size:0.75rem;color:var(--rz-text-secondary-color);margin-bottom:10px;">
     @if (!vistaPrevia)
     {
-        <span>Paso 1 de 2 · <strong style="color:var(--rz-text-title-color)">Datos del envío y bultos</strong></span>
+        <span>Paso 1 de 2 · <strong style="color:var(--rz-text-title-color)">Datos del envío y bultos</strong> · si está todo bien, imprimí directo</span>
     }
     else
     {
@@ -19,43 +29,187 @@
     }
 </div>
 
-<div style="max-height:60vh;overflow-y:auto;padding:2px 6px 2px 2px;">
+<div class="etq-cuerpo" style="max-height:60vh;overflow-y:auto;padding:2px 6px 2px 2px;">
+    @* Avisos sobre el pedido *@
+    @if (errorEmpresa != null)
+    {
+        <RadzenAlert AlertStyle="AlertStyle.Danger" Variant="Variant.Flat" Shade="Shade.Lighter" AllowClose="false" Size="AlertSize.Small" class="rz-mt-0 rz-mb-2">
+            @errorEmpresa
+        </RadzenAlert>
+    }
+    @if (SoloLectura)
+    {
+        <RadzenAlert AlertStyle="AlertStyle.Info" Variant="Variant.Flat" Shade="Shade.Lighter" AllowClose="false" Size="AlertSize.Small" class="rz-mt-0 rz-mb-2">
+            El pedido está en la <strong>guía N° @Envio.GuiaNumero?.ToString("D6")</strong>: transporte, dirección y bultos son los de la guía y no se
+            cambian acá (para corregirlos, anulá la guía). Podés imprimir o reponer sus etiquetas.
+        </RadzenAlert>
+    }
+    else if (Envio.EsFacturado)
+    {
+        <RadzenAlert AlertStyle="AlertStyle.Info" Variant="Variant.Flat" Shade="Shade.Lighter" AllowClose="false" Size="AlertSize.Small" class="rz-mt-0 rz-mb-2">
+            Pedido ya facturado. Lo que cambies acá (transporte, dirección, bultos, kg) es lo que va a usar su guía de remisión.
+        </RadzenAlert>
+    }
+    @if (Envio.EtiquetasImpresas)
+    {
+        @if (CambiaCaja)
+        {
+            <RadzenAlert AlertStyle="AlertStyle.Warning" Variant="Variant.Flat" Shade="Shade.Lighter" AllowClose="false" Size="AlertSize.Small" class="rz-mt-0 rz-mb-2">
+                <strong>Cambiaste los pedidos de la caja.</strong> Las etiquetas impresas antes nombran otros pedidos y dejan de valer: al guardar
+                quedan pendientes y hay que imprimir las nuevas.@(Quitados.Any() ? $" {(Quitados.Count == 1 ? "El pedido" : "Los pedidos")} {string.Join(", ", Quitados)} {(Quitados.Count == 1 ? "necesita sus propias etiquetas" : "necesitan sus propias etiquetas")}." : "")
+            </RadzenAlert>
+        }
+        else
+        {
+            <RadzenAlert AlertStyle="AlertStyle.Info" Variant="Variant.Flat" Shade="Shade.Lighter" AllowClose="false" Size="AlertSize.Small" class="rz-mt-0 rz-mb-2">
+                Ya se imprimieron: @Envio.EtiquetasBultos @(Envio.EtiquetasBultos == 1 ? "etiqueta" : "etiquetas"), por @Envio.EtiquetasUsuario el @Envio.EtiquetasFecha?.ToString("dd/MM/yyyy HH:mm").
+                Al reimprimir se vuelve a registrar.
+            </RadzenAlert>
+        }
+    }
+
     @if (!vistaPrevia)
     {
-        <DatosEnvioForm Envio="envio" Transportes="Transportes" Disabled="guardando" />
+        <DatosEnvioForm Envio="envio" Transportes="Transportes" Disabled="@(guardando || SoloLectura)" MostrarPeso="true" PesoObligatorio="false"
+                        MarcarErrores="marcarErrores" Cambio="AlCambiar">
+            <ContenidoFinal>
+                @* Otros pedidos del mismo cliente que viajan en estas cajas (ej. un complemento). Es ocasional: va al final y
+                   plegado, salvo que la caja ya lleve otros pedidos. Solo en Preparados (la caja se arma antes de facturar) *@
+                @if (!Envio.EsFacturado)
+                {
+                <div class="envio-seccion">
+                    <button type="button" class="envio-seccion-titulo caja-toggle" @onclick="@(() => cajaAbierta = !cajaAbierta)" aria-expanded="@(cajaAbierta ? "true" : "false")">
+                        <span><RadzenIcon Icon="move_to_inbox" />Otros pedidos en la misma caja <span class="caja-opcional">(opcional)</span></span>
+                        <span style="display:flex;align-items:center;gap:6px;">
+                            @if (envio.Agregados.Any())
+                            {
+                                <span class="envio-total">@(envio.Agregados.Count + 1) pedidos en la caja</span>
+                            }
+                            else if (Disponibles.Any())
+                            {
+                                <span class="caja-disponibles">@Disponibles.Count @(Disponibles.Count == 1 ? "preparado más" : "preparados más") del cliente</span>
+                            }
+                            <RadzenIcon Icon="@(cajaAbierta ? "expand_less" : "expand_more")" Style="margin:0" />
+                        </span>
+                    </button>
+
+                    @if (cajaAbierta)
+                    {
+                        @if (envio.Agregados.Any())
+                        {
+                            <div class="caja-pedidos">
+                                @foreach (var agregado in envio.Agregados)
+                                {
+                                    <span class="caja-pedido" @key="agregado.Orden">
+                                        <RadzenIcon Icon="subdirectory_arrow_right" />
+                                        <strong>Pedido @agregado.Orden</strong>
+                                        <span style="color:var(--rz-text-secondary-color)"> · OC @(string.IsNullOrWhiteSpace(agregado.OrdenCompra) ? "-" : agregado.OrdenCompra)</span>
+                                        <RadzenButton Icon="close" ButtonStyle="ButtonStyle.Danger" Variant="Variant.Text" Size="ButtonSize.ExtraSmall" title="Sacar de la caja"
+                                                      Click="@(() => QuitarPedido(agregado))" Disabled="guardando" />
+                                    </span>
+                                }
+                            </div>
+                        }
+
+                        @if (candidatos == null)
+                        {
+                            <div class="envio-ayuda">@(errorCandidatos ? "No se pudieron cargar los otros pedidos del cliente." : "Buscando otros pedidos preparados del cliente...")</div>
+                        }
+                        else if (Disponibles.Any())
+                        {
+                            <div style="display:flex;align-items:center;gap:8px;">
+                                <RadzenDropDown TValue="string" Data="Disponibles" @bind-Value="candidatoElegido" ValueProperty="Orden" TextProperty="Texto"
+                                                Placeholder="Elegí un pedido preparado del mismo cliente" AllowClear="true" Disabled="guardando" Style="flex:1;min-width:0" />
+                                <RadzenButton Text="Agregar" Icon="add" ButtonStyle="ButtonStyle.Base" Variant="Variant.Outlined" Size="ButtonSize.Small"
+                                              Click="AgregarPedido" Disabled="@(guardando || candidatoElegido == null || envio.Agregados.Count >= EnvioExpedicion.MaxAgregados)" />
+                            </div>
+                        }
+                        else if (!envio.Agregados.Any())
+                        {
+                            <div class="envio-ayuda">No hay otros pedidos preparados de este cliente.</div>
+                        }
+                        <div class="envio-ayuda" style="margin-top:6px;">
+                            Si otro pedido del mismo cliente viaja en estas cajas (por ejemplo, un complemento), agregalo: las etiquetas muestran
+                            todos los números de pedido y en la guía van juntos. Los bultos y kg de arriba son los de toda la caja.
+                            @if (Envio.EtiquetasImpresas)
+                            {
+                                <strong>Esta caja ya está rotulada: si cambiás sus pedidos hay que imprimir etiquetas nuevas.</strong>
+                            }
+                        </div>
+                    }
+                </div>
+                }
+            </ContenidoFinal>
+        </DatosEnvioForm>
     }
     else
     {
-        <div style="background:var(--rz-base-200);border-radius:8px;padding:14px;display:flex;flex-direction:column;align-items:center;gap:14px;">
-            @foreach (var etiqueta in etiquetas)
+        @* Reimpresión: se pueden reponer solo algunas etiquetas (una rota, una que salió mal) *@
+        @if (PermiteRango && etiquetas.Count > 1)
+        {
+            <div class="etq-rango">
+                <span class="envio-label" style="margin:0">Qué imprimir</span>
+                <RadzenRadioButtonList TValue="bool" @bind-Value="soloAlgunas" Disabled="guardando" Orientation="Orientation.Horizontal">
+                    <Items>
+                        <RadzenRadioButtonListItem Text="@($"Todas ({etiquetas.Count})")" Value="false" />
+                        <RadzenRadioButtonListItem Text="Solo algunas" Value="true" />
+                    </Items>
+                </RadzenRadioButtonList>
+                @if (soloAlgunas)
+                {
+                    <span style="display:flex;align-items:center;gap:6px;font-size:0.8rem;">
+                        de la
+                        <RadzenNumeric TValue="int" @bind-Value="desdeEtiqueta" Min="1" Max="etiquetas.Count" ShowUpDown="false" TextAlign="TextAlign.Center" Disabled="guardando" Style="width:4rem" />
+                        a la
+                        <RadzenNumeric TValue="int" @bind-Value="hastaEtiqueta" Min="1" Max="etiquetas.Count" ShowUpDown="false" TextAlign="TextAlign.Center" Disabled="guardando" Style="width:4rem" />
+                        de @etiquetas.Count
+                    </span>
+                }
+            </div>
+        }
+
+        @* Vista previa reducida, en dos columnas. Con muchas etiquetas se muestran la primera y la última (solo cambian el
+           número y el tipo de empaque); a la impresora van todas *@
+        <div class="etq-previa">
+            @foreach (var etiqueta in EtiquetasPrevia)
             {
-                <div style="box-shadow:0 2px 8px rgba(0,0,0,.18);">
+                <div class="etq-previa-item">
                     <EtiquetaEnvio Envio="envio" Empresa="Empresa" Transporte="@NombreTransporte" Numero="etiqueta.Numero" Total="etiqueta.Total"
                                    TipoEmpaque="@etiqueta.TipoEmpaque" Ultima="true" ConBorde="true" />
                 </div>
             }
         </div>
-
-        @* Lo que se manda a la impresora: solo las etiquetas, en hojas de 10 x 10 cm *@
-        <div id="@idImpresion" style="display:none;">
-            <style>
-                @@page { size: 100mm 100mm; margin: 0; }
-                html, body { margin: 0; padding: 0; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-            </style>
-            @for (int i = 0; i < etiquetas.Count; i++)
-            {
-                var etiqueta = etiquetas[i];
-                <EtiquetaEnvio Envio="envio" Empresa="Empresa" Transporte="@NombreTransporte" Numero="etiqueta.Numero" Total="etiqueta.Total"
-                               TipoEmpaque="@etiqueta.TipoEmpaque" Ultima="@(i == etiquetas.Count - 1)" />
-            }
-        </div>
+        @if (EtiquetasAImprimir.Count > EtiquetasPrevia.Count)
+        {
+            <div class="envio-ayuda" style="text-align:center;margin-top:8px;">
+                Se ven la primera y la última. Se imprimen @EtiquetasAImprimir.Count etiquetas (@TextoRango(EtiquetasAImprimir)): @ResumenEmpaques(EtiquetasAImprimir).
+            </div>
+        }
     }
 </div>
+
+@* Lo que se manda a la impresora: solo las etiquetas, en hojas de 10 x 10 cm. Está fuera de la vista previa para poder
+   imprimir directo desde el paso 1 *@
+@if (etiquetasImpresion.Any())
+{
+    <div id="@idImpresion" style="display:none;">
+        <style>
+            @@page { size: 100mm 100mm; margin: 0; }
+            html, body { margin: 0; padding: 0; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+        </style>
+        @for (int i = 0; i < etiquetasImpresion.Count; i++)
+        {
+            var etiqueta = etiquetasImpresion[i];
+            <EtiquetaEnvio Envio="envio" Empresa="Empresa" Transporte="@NombreTransporte" Numero="etiqueta.Numero" Total="etiqueta.Total"
+                           TipoEmpaque="@etiqueta.TipoEmpaque" Ultima="@(i == etiquetasImpresion.Count - 1)" />
+        }
+    </div>
+}
 
 @if (errores.Any())
 {
     <RadzenAlert AlertStyle="AlertStyle.Danger" Variant="Variant.Flat" Shade="Shade.Lighter" AllowClose="false" Size="AlertSize.Small" class="rz-mt-3 rz-mb-0">
-        <ul class="rz-m-0" style="padding-left:18px;">
+        <ul class="rz-m-0" style="padding-left:18px;max-height:7.5rem;overflow-y:auto;">
             @foreach (var error in errores)
             {
                 <li>@error</li>
@@ -63,44 +217,156 @@
         </ul>
     </RadzenAlert>
 }
+@if (aviso != null)
+{
+    @* No es un error: no se imprimió (o no se pudo registrar) y se puede reintentar *@
+    <RadzenAlert AlertStyle="AlertStyle.Warning" Variant="Variant.Flat" Shade="Shade.Lighter" AllowClose="false" Size="AlertSize.Small" class="rz-mt-3 rz-mb-0">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+            <span>@aviso</span>
+            @if (impresionSinRegistrar)
+            {
+                <RadzenButton Text="Reintentar registro" Icon="sync" ButtonStyle="ButtonStyle.Warning" Size="ButtonSize.Small"
+                              Click="RegistrarImpresion" IsBusy="imprimiendo" Disabled="guardando" />
+            }
+        </div>
+    </RadzenAlert>
+}
 
 @* Acciones: volver / cancelar a la izquierda, avanzar a la derecha (la principal al final) *@
-<RadzenStack Orientation="Orientation.Horizontal" JustifyContent="JustifyContent.SpaceBetween" AlignItems="AlignItems.Center" Gap="0.5rem"
+<RadzenStack Orientation="Orientation.Horizontal" JustifyContent="JustifyContent.SpaceBetween" AlignItems="AlignItems.Center" Gap="0.5rem" Wrap="FlexWrap.Wrap"
              Style="border-top:1px solid var(--rz-base-200);padding-top:12px;margin-top:14px;">
     @if (!vistaPrevia)
     {
-        <RadzenButton Text="Cancelar" ButtonStyle="ButtonStyle.Base" Variant="Variant.Text" Click="Cancelar" Disabled="guardando" />
+        <RadzenButton Text="Cancelar" ButtonStyle="ButtonStyle.Base" Variant="Variant.Text" Click="Cancelar" Disabled="@(guardando || confirmando)" />
         <RadzenStack Orientation="Orientation.Horizontal" Gap="0.5rem">
-            <RadzenButton Text="Pasar a Guía" Icon="arrow_circle_right" ButtonStyle="ButtonStyle.Success" Variant="Variant.Outlined"
-                          Click="PasarAGuia" IsBusy="pasandoAGuia" Disabled="guardando" title="Guarda los datos y abre la guía de remisión" />
-            <RadzenButton Text="Vista previa" Icon="visibility" ButtonStyle="ButtonStyle.Primary" Click="GenerarVistaPrevia" Disabled="guardando" />
+            <RadzenButton Text="Vista previa" Icon="visibility" ButtonStyle="ButtonStyle.Primary" Variant="Variant.Outlined" Click="GenerarVistaPrevia" Disabled="guardando" />
+            <RadzenButton Text="@TextoImprimir(TotalBultos)" Icon="print" ButtonStyle="ButtonStyle.Primary" Click="ImprimirDirecto" IsBusy="imprimiendo"
+                          Disabled="@(guardando || errorEmpresa != null)" title="Guarda los datos e imprime una etiqueta por bulto" />
         </RadzenStack>
     }
     else
     {
-        <RadzenButton Text="Volver a editar" Icon="arrow_back" ButtonStyle="ButtonStyle.Base" Variant="Variant.Text" Click="@(() => vistaPrevia = false)" Disabled="guardando" />
         <RadzenStack Orientation="Orientation.Horizontal" Gap="0.5rem">
-            <RadzenButton Text="Pasar a Guía" Icon="arrow_circle_right" ButtonStyle="ButtonStyle.Success" Variant="Variant.Outlined"
-                          Click="PasarAGuia" IsBusy="pasandoAGuia" Disabled="guardando" title="Guarda los datos y abre la guía de remisión" />
-            <RadzenButton Text="@($"Imprimir {etiquetas.Count} {(etiquetas.Count == 1 ? "etiqueta" : "etiquetas")}")" Icon="print"
-                          ButtonStyle="ButtonStyle.Primary" Click="Imprimir" IsBusy="imprimiendo" Disabled="guardando" />
+            @* Desde la vista previa también se puede salir sin volver al paso 1 (al reimprimir se abre directo acá) *@
+            <RadzenButton Text="Cancelar" ButtonStyle="ButtonStyle.Base" Variant="Variant.Text" Click="Cancelar" Disabled="@(guardando || confirmando)" />
+            <RadzenButton Text="@(SoloLectura ? "Ver datos" : "Volver a editar")" Icon="arrow_back" ButtonStyle="ButtonStyle.Base" Variant="Variant.Text" Click="VolverAEditar" Disabled="guardando" />
+        </RadzenStack>
+        <RadzenStack Orientation="Orientation.Horizontal" Gap="0.5rem">
+            <RadzenButton Text="@TextoImprimir(EtiquetasAImprimir.Count)" Icon="print"
+                          ButtonStyle="ButtonStyle.Primary" Click="ImprimirVistaPrevia" IsBusy="imprimiendo" Disabled="@(guardando || errorEmpresa != null || !EtiquetasAImprimir.Any())" />
         </RadzenStack>
     }
 </RadzenStack>
+
+<style>
+    .caja-toggle { width: 100%; background: none; border: none; border-bottom: 1px solid var(--rz-base-200); cursor: pointer; font-family: inherit; text-align: left; }
+    .caja-toggle:hover { color: var(--rz-text-title-color); }
+    .caja-opcional { text-transform: none; letter-spacing: 0; font-weight: 400; color: var(--rz-text-tertiary-color); }
+    .caja-disponibles { text-transform: none; letter-spacing: 0; font-size: 0.75rem; font-weight: 600; color: var(--rz-info-darker); background: var(--rz-info-lighter);
+                        padding: 2px 10px; border-radius: 999px; }
+    .caja-pedidos { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+    .caja-pedido { display: inline-flex; align-items: center; gap: 4px; font-size: 0.82rem; background: var(--rz-info-lighter); border-radius: 999px; padding: 1px 2px 1px 10px; }
+    .caja-pedido .rzi { font-size: 0.95rem; color: var(--rz-info-darker); }
+
+    .etq-rango { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 8px 12px; margin-bottom: 10px; border-radius: 8px;
+                 background: var(--rz-base-50); border: 1px solid var(--rz-base-200); }
+    .etq-previa { background: var(--rz-base-200); border-radius: 8px; padding: 14px; display: grid; grid-template-columns: repeat(2, max-content);
+                  justify-content: center; gap: 14px; }
+    /* Etiqueta a escala (100 mm a ~68 mm): entran dos por renglón */
+    .etq-previa-item { zoom: .68; box-shadow: 0 2px 8px rgba(0,0,0,.18); }
+</style>
 
 @code {
     [Parameter, EditorRequired] public EnvioExpedicion Envio { get; set; }
     [Parameter] public List<Transporte> Transportes { get; set; } = new();
     [Parameter] public DatosEmpresa Empresa { get; set; }
 
+    // Vista previa: a partir de cuántas etiquetas se muestran solo la primera y la última
+    const int MaxPrevia = 4;
+
     EnvioExpedicion envio;
     List<(int Numero, int Total, string TipoEmpaque)> etiquetas = new();
+    // Las que se mandan a la impresora (todas o el rango elegido al reimprimir); se arman al imprimir
+    List<(int Numero, int Total, string TipoEmpaque)> etiquetasImpresion = new();
     List<string> errores = new();
-    bool vistaPrevia, imprimiendo, pasandoAGuia;
-    bool guardando => imprimiendo || pasandoAGuia;
+    // Aviso que no es un error (no se imprimió, no se pudo registrar): se puede reintentar
+    string aviso;
+    string errorEmpresa;
+    bool vistaPrevia, imprimiendo, marcarErrores, cajaAbierta;
+    // Las etiquetas salieron pero falló el registro: se reintenta solo el registro, sin gastar otro juego
+    bool impresionSinRegistrar;
+    bool guardando => imprimiendo;
     string idImpresion;
+    // Lo último que quedó guardado (aunque no se haya registrado la impresión): al cancelar se devuelve para refrescar la fila
+    EnvioExpedicion guardado;
+    // Los datos tal como están guardados (al abrir o en el último guardado): si al cancelar difieren, se pide confirmación
+    string huellaGuardada;
+    // Hay una confirmación abierta (descartar cambios): evita abrir otra
+    bool confirmando;
+
+    /// <summary>Pedido facturado que ya está en una guía vigente: sus datos son los de la guía y no se cambian.</summary>
+    bool SoloLectura => Envio.EsFacturado && Envio.EnGuia;
+
+    // Reimpresión de algunas etiquetas
+    bool soloAlgunas;
+    int desdeEtiqueta = 1, hastaEtiqueta = 1;
+
+    // Pedidos preparados del mismo cliente que se pueden agregar a la caja (null mientras se cargan o si falló)
+    List<PedidoAgregado> candidatos;
+    bool errorCandidatos;
+    string candidatoElegido;
 
     string NombreTransporte => EnviosHelper.NombreTransporte(Transportes, envio.CodTransporte, envio.Transporte);
+
+    int TotalBultos => envio.DetalleBultos.Where(b => b.Cantidad > 0).Sum(b => b.Cantidad);
+
+    public record OpcionPedido(string Orden, string Texto);
+
+    List<OpcionPedido> Disponibles =>
+        (candidatos ?? new()).Where(c => !envio.Agregados.Any(a => a.Orden == c.Orden))
+                             .Select(c => new OpcionPedido(c.Orden,
+                                 $"Pedido {c.Orden} · OC {(string.IsNullOrWhiteSpace(c.OrdenCompra) ? "-" : c.OrdenCompra)}" +
+                                 (c.Fecha is DateTime f ? $" · {f:dd/MM/yyyy}" : "")))
+                             .ToList();
+
+    /// <summary>Los pedidos de la caja son otros que los que tenía al abrir (las etiquetas impresas dejan de valer).</summary>
+    bool CambiaCaja => !envio.Agregados.Select(a => a.Orden).ToHashSet().SetEquals(Envio.Agregados.Select(a => a.Orden));
+
+    /// <summary>
+    /// Reponer solo algunas etiquetas tiene sentido si las impresas siguen valiendo: misma caja y mismos bultos (si no, cambian
+    /// los pedidos o la numeración 1/N y hay que imprimir todas).
+    /// </summary>
+    bool PermiteRango =>
+        Envio.EtiquetasImpresas && !CambiaCaja
+        && envio.DetalleBultos.Count == Envio.DetalleBultos.Count
+        && envio.DetalleBultos.Zip(Envio.DetalleBultos).All(p => p.First.TipoEmpaque == p.Second.TipoEmpaque && p.First.Cantidad == p.Second.Cantidad);
+
+    /// <summary>Pedidos que estaban en la caja y se sacaron: necesitan sus propias etiquetas.</summary>
+    List<string> Quitados => Envio.Agregados.Select(a => a.Orden).Except(envio.Agregados.Select(a => a.Orden)).ToList();
+
+    List<(int Numero, int Total, string TipoEmpaque)> EtiquetasAImprimir =>
+        soloAlgunas && PermiteRango
+            ? etiquetas.Where(e => e.Numero >= Math.Min(desdeEtiqueta, hastaEtiqueta) && e.Numero <= Math.Max(desdeEtiqueta, hastaEtiqueta)).ToList()
+            : etiquetas;
+
+    List<(int Numero, int Total, string TipoEmpaque)> EtiquetasPrevia
+    {
+        get
+        {
+            var lista = EtiquetasAImprimir;
+            return lista.Count > MaxPrevia ? new() { lista[0], lista[^1] } : lista;
+        }
+    }
+
+    static string TextoImprimir(int cantidad) => cantidad == 1 ? "Imprimir 1 etiqueta" : $"Imprimir {cantidad} etiquetas";
+
+    /// <summary>"1/5 … 5/5" o "3/5".</summary>
+    static string TextoRango(List<(int Numero, int Total, string TipoEmpaque)> lista) =>
+        lista.Count == 0 ? "" : lista.Count == 1 ? $"{lista[0].Numero}/{lista[0].Total}" : $"{lista[0].Numero}/{lista[0].Total} … {lista[^1].Numero}/{lista[^1].Total}";
+
+    /// <summary>"3 Caja · 1 Pallet".</summary>
+    static string ResumenEmpaques(List<(int Numero, int Total, string TipoEmpaque)> lista) =>
+        string.Join(" · ", lista.GroupBy(e => e.TipoEmpaque).Select(g => $"{g.Count()} {g.Key}"));
 
     protected override void OnInitialized()
     {
@@ -108,58 +374,255 @@
         if (!envio.DetalleBultos.Any())
             envio.DetalleBultos.Add(new BultoExpedicion { TipoEmpaque = BultoExpedicion.TiposEmpaque[0], Cantidad = 1 });
         idImpresion = $"impresion-etiquetas-{Guid.NewGuid():N}";
+        errorEmpresa = EnviosHelper.ErrorEmpresa(Empresa);
+        cajaAbierta = envio.Agregados.Any();
+        huellaGuardada = EnviosHelper.Huella(envio);
+
+        // Reimprimir: si los datos siguen completos se abre directo en la vista previa ("Volver a editar" sigue a mano)
+        if ((Envio.EtiquetasImpresas || SoloLectura) && !EnviosHelper.Validar(envio, etiqueta: true).Any())
+        {
+            etiquetas = BultoExpedicion.Etiquetas(envio.DetalleBultos);
+            hastaEtiqueta = etiquetas.Count;
+            vistaPrevia = true;
+        }
     }
 
-    bool Validar()
+    protected override async Task OnInitializedAsync()
     {
-        errores = EnviosHelper.Validar(envio);
-        return !errores.Any();
+        if (Envio.EsFacturado)
+            return;     // la caja se arma solo en Preparados
+        candidatos = await ExpedicionEnviosService.GetCandidatosCaja(envio.Orden);
+        errorCandidatos = candidatos == null;
     }
 
-    void GenerarVistaPrevia()
+    /// <summary>
+    /// Se cambió un dato del formulario: lo impreso o calculado antes ya no corresponde y, si ya se intentó imprimir, los
+    /// errores se actualizan mientras se corrige.
+    /// </summary>
+    void AlCambiar()
     {
-        if (!Validar())
+        etiquetasImpresion = new();
+        impresionSinRegistrar = false;
+        aviso = null;
+        // Ya se intentó: los errores se actualizan mientras se corrige. Si no, los que quedaban (del server, el tope de
+        // pedidos de la caja) ya no corresponden
+        errores = marcarErrores ? EnviosHelper.Validar(envio, etiqueta: true) : new();
+    }
+
+    void AgregarPedido()
+    {
+        var candidato = candidatos?.FirstOrDefault(c => c.Orden == candidatoElegido);
+        if (candidato == null || envio.Agregados.Any(a => a.Orden == candidato.Orden))
+            return;
+        if (envio.Agregados.Count >= EnvioExpedicion.MaxAgregados)
+        {
+            errores = new() { $"En una caja pueden ir hasta {EnvioExpedicion.MaxAgregados} pedidos además del principal." };
+            return;
+        }
+        envio.Agregados.Add(new PedidoAgregado { Orden = candidato.Orden, OrdenCompra = candidato.OrdenCompra, Fecha = candidato.Fecha, Fase = candidato.Fase });
+        candidatoElegido = null;
+        AlCambiar();
+    }
+
+    void QuitarPedido(PedidoAgregado agregado)
+    {
+        envio.Agregados.Remove(agregado);
+        AlCambiar();
+    }
+
+    /// <summary>Datos completos para imprimir (la dirección tiene que entrar en la etiqueta).</summary>
+    async Task<bool> Validar()
+    {
+        errores = EnviosHelper.Validar(envio, etiqueta: true);
+        aviso = null;
+        if (!errores.Any())
+            return true;
+        // En una guía los datos no se cambian acá: decir cómo corregirlos (si no, pide "abreviala" con el campo bloqueado)
+        if (SoloLectura)
+            errores.Add($"El pedido está en la guía N° {Envio.GuiaNumero:D6} y sus datos no se cambian acá: para corregirlos anulá la guía, corregí el pedido y volvé a generarla.");
+
+        // Se marca cada campo con error y se lleva a la vista el primero
+        marcarErrores = true;
+        if (vistaPrevia)
+            vistaPrevia = false;
+        StateHasChanged();
+        await Task.Yield();
+        try
+        {
+            await JSFunction.ScrollIntoView(".etq-cuerpo .envio-invalido");
+        }
+        catch (JSException) { }
+        return false;
+    }
+
+    async Task GenerarVistaPrevia()
+    {
+        if (!await Validar())
             return;
         etiquetas = BultoExpedicion.Etiquetas(envio.DetalleBultos);
+        soloAlgunas = false;
+        desdeEtiqueta = 1;
+        hastaEtiqueta = etiquetas.Count;
         vistaPrevia = true;
     }
 
-    async Task Imprimir()
+    void VolverAEditar()
     {
-        if (!Validar())
+        vistaPrevia = false;
+        etiquetasImpresion = new();
+        impresionSinRegistrar = false;
+        aviso = null;
+    }
+
+    /// <summary>Imprime todas las etiquetas sin pasar por la vista previa.</summary>
+    async Task ImprimirDirecto()
+    {
+        if (guardando || !await Validar())
+            return;
+        etiquetas = BultoExpedicion.Etiquetas(envio.DetalleBultos);
+        await Imprimir(etiquetas);
+    }
+
+    async Task ImprimirVistaPrevia()
+    {
+        if (guardando)
+            return;
+        var lista = EtiquetasAImprimir;
+        if (!lista.Any())
+        {
+            errores = new() { "Elegí qué etiquetas imprimir." };
+            return;
+        }
+        await Imprimir(lista);
+    }
+
+    /// <summary>
+    /// Guarda los datos (si falla no se imprime nada), imprime y pregunta si las etiquetas salieron bien: el navegador no avisa
+    /// si se canceló la impresión, así que se registran como impresas solo si se confirma.
+    /// </summary>
+    async Task Imprimir(List<(int Numero, int Total, string TipoEmpaque)> lista)
+    {
+        if (errorEmpresa != null || !await Validar())
             return;
 
-        // Primero se guarda (bultos, transporte, dirección y quién imprimió): si falla, no se imprime nada
         imprimiendo = true;
-        var response = await ExpedicionEnviosService.Guardar(envio, 'E');
-        if (!response.IsOk)
+        impresionSinRegistrar = false;
+        try
+        {
+            var response = await ExpedicionEnviosService.Guardar(envio, null);
+            if (!response.IsOk)
+            {
+                errores = EnviosHelper.Errores(response);
+                return;
+            }
+            guardado = (EnvioExpedicion)response.Data;
+            huellaGuardada = EnviosHelper.Huella(envio);
+
+            // Se dibujan las etiquetas que van a la impresora antes de mandarlas
+            etiquetasImpresion = lista.ToList();
+            StateHasChanged();
+            await Task.Yield();
+            try
+            {
+                await JSFunction.Imprimir(idImpresion);
+            }
+            catch (JSException)
+            {
+                aviso = "No se pudo abrir la impresión. Los datos quedaron guardados: probá imprimir de nuevo.";
+                return;
+            }
+
+            string pregunta = lista.Count == 1
+                ? $"¿Salió la etiqueta {TextoRango(lista)} y se lee bien?"
+                : $"¿Salieron las {lista.Count} etiquetas ({TextoRango(lista)}) y se leen bien?";
+            var impresas = await DialogService.Confirm(pregunta, "Imprimir etiquetas",
+                new ConfirmOptions { OkButtonText = "Sí, salieron bien", CancelButtonText = "No, reintentar", ShowClose = false, AutoFocusFirstElement = false });
+            if (impresas != true)
+            {
+                aviso = "No se registró la impresión. Los datos quedaron guardados: revisá la impresora y volvé a imprimir.";
+                return;
+            }
+
+            await Registrar();
+        }
+        finally
         {
             imprimiendo = false;
-            errores = EnviosHelper.Errores(response);
-            return;
         }
-
-        await JSFunction.Imprimir(idImpresion);
-        imprimiendo = false;
-        DialogService.Close(new ResultadoEnvioModal((EnvioExpedicion)response.Data));
     }
 
-    async Task PasarAGuia()
+    /// <summary>Registra la impresión y cierra; si falla, deja reintentar solo el registro.</summary>
+    async Task Registrar()
     {
-        if (!Validar())
-            return;
-
-        pasandoAGuia = true;
-        var response = await ExpedicionEnviosService.Guardar(envio, null);
-        pasandoAGuia = false;
-        if (!response.IsOk)
+        var registro = await ExpedicionEnviosService.Guardar(envio, 'E');
+        if (!registro.IsOk)
         {
-            errores = EnviosHelper.Errores(response);
+            impresionSinRegistrar = true;
+            aviso = "Las etiquetas salieron pero no se pudo registrar la impresión. No hace falta imprimirlas de nuevo: reintentá el registro.";
             return;
         }
 
-        DialogService.Close(new ResultadoEnvioModal((EnvioExpedicion)response.Data, PasarAGuia: true));
+        DialogService.Close(new ResultadoEnvioModal((EnvioExpedicion)registro.Data, Impresas: true));
     }
 
-    void Cancelar() => DialogService.Close(null);
+    async Task RegistrarImpresion()
+    {
+        if (guardando)
+            return;
+        imprimiendo = true;
+        try
+        {
+            await Registrar();
+        }
+        finally
+        {
+            imprimiendo = false;
+        }
+    }
+
+    /// <summary>Si hay datos sin guardar pregunta antes de descartarlos.</summary>
+    async Task Cancelar()
+    {
+        if (guardando || confirmando)
+            return;
+        if (impresionSinRegistrar)
+        {
+            // Las etiquetas salieron pero no se registró la impresión: si se cierra, el pedido queda como sin imprimir
+            confirmando = true;
+            bool? cerrar;
+            try
+            {
+                cerrar = await DialogService.Confirm("Las etiquetas salieron pero no se pudo registrar la impresión: si cerrás, el pedido queda como «sin imprimir». ¿Cerrar igual?",
+                    "Impresión sin registrar",
+                    new ConfirmOptions { OkButtonText = "Cerrar igual", CancelButtonText = "Volver", ShowClose = false, AutoFocusFirstElement = false });
+            }
+            finally
+            {
+                confirmando = false;
+            }
+            if (cerrar != true)
+                return;
+        }
+        else if (EnviosHelper.Huella(envio) != huellaGuardada)
+        {
+            confirmando = true;
+            bool? descartar;
+            try
+            {
+                descartar = await DialogService.Confirm("Cambiaste datos del envío que todavía no se guardaron. ¿Descartarlos?", "Datos sin guardar",
+                    new ConfirmOptions { OkButtonText = "Descartar cambios", CancelButtonText = "Seguir editando", ShowClose = false, AutoFocusFirstElement = false });
+            }
+            finally
+            {
+                confirmando = false;
+            }
+            if (descartar != true)
+                return;
+        }
+        // Se cierra en otro ciclo: la confirmación se está cerrando todavía (Radzen completa su tarea desde adentro de
+        // DialogService.Close) y cerrar el modal en ese mismo llamado lo deja a medias: la pantalla quedaba esperando un
+        // resultado que no llegaba y fallaba en la siguiente acción
+        await Task.Yield();
+        DialogService.Close(guardado == null ? null : new ResultadoEnvioModal(guardado));
+    }
 }

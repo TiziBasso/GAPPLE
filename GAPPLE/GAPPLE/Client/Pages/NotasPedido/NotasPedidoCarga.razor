@@ -25,7 +25,7 @@
         </RadzenText>
         <RadzenDataGrid @ref="grid" Data="notas" AllowFiltering="true" AllowSorting="true" Density="Density.Compact"
                         FilterCaseSensitivity="FilterCaseSensitivity.CaseInsensitive" FilterMode="FilterMode.Simple"
-                        EmptyText="Todavía no hay notas de pedido cargadas" ShowEmptyMessage="true" Style="height: 72vh;">
+                        EmptyText="@(errorCarga ? "No se pudieron cargar las notas de pedido. Actualizá la página para reintentar." : "Todavía no hay notas de pedido cargadas")" ShowEmptyMessage="true" Style="height: 72vh;">
             <HeaderTemplate>
                 <RadzenButton Icon="upload_file" Text="Subir nota de pedido (PDF)" ButtonStyle="ButtonStyle.Secondary" Click="@(() => AbrirSubida(null))" />
             </HeaderTemplate>
@@ -62,7 +62,7 @@ else
 }
 
 @code {
-    bool showForm, subiendo;
+    bool showForm, subiendo, errorCarga;
     RadzenDataGrid<NotaPedido> grid;
     List<NotaPedido> notas = new();
     NotaPedido notaDestino;
@@ -70,7 +70,11 @@ else
     protected override async Task OnInitializedAsync()
     {
         await SeguridadService.ValidatePageAccess();
-        notas = await NotasPedidoService.GetNotas() ?? new();
+        var resultado = await NotasPedidoService.GetNotas();
+        errorCarga = resultado == null;
+        notas = resultado ?? new();
+        if (errorCarga)
+            RadzenDialogService.NotifyInternalServerError();
         showForm = true;
     }
 
@@ -94,7 +98,16 @@ else
 
     async Task Recargar()
     {
-        notas = await NotasPedidoService.GetNotas() ?? new();
+        // Si falla, se conserva la grilla anterior (la operación ya se hizo) y se avisa
+        var resultado = await NotasPedidoService.GetNotas();
+        if (resultado == null)
+        {
+            RadzenDialogService.Notify(NotificationSeverity.Warning, "No se pudo actualizar la grilla", "Actualizá la página para ver los cambios");
+            return;
+        }
+
+        notas = resultado;
+        errorCarga = false;
         if (grid != null)
             await grid.Reload();
     }
@@ -108,7 +121,7 @@ else
         if (response.IsOk)
             await JSFunction.DownloadFile(response.DataBytes, response.Message ?? $"{nota.Nombre}.pdf");
         else
-            RadzenDialogService.NotifyInternalServerError();
+            RadzenDialogService.Notify(NotificationSeverity.Error, "No se pudo descargar la nota de pedido", response.Message ?? "");
     }
 
     async Task Eliminar(NotaPedido nota)

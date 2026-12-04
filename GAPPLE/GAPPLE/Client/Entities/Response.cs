@@ -20,6 +20,8 @@ namespace GAPPLE.Client.Entities
         public bool IsUnavailableForLegalReasons => HttpStatusCode == System.Net.HttpStatusCode.UnavailableForLegalReasons;
         public bool IsCanceled => HttpStatusCode == null;
         public bool IsConflict => HttpStatusCode == System.Net.HttpStatusCode.Conflict;
+        public bool IsForbidden => HttpStatusCode == System.Net.HttpStatusCode.Forbidden;
+        public bool IsNotFound => HttpStatusCode == System.Net.HttpStatusCode.NotFound;
 
         public Response() { HttpStatusCode = null; }
         public Response(HttpStatusCode httpStatusCode) => HttpStatusCode = httpStatusCode;

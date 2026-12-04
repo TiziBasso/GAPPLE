@@ -8,7 +8,7 @@
 {
     <RadzenText Text="Asignación de vendedores por cliente" TextStyle="TextStyle.DisplayH4" TextAlign="TextAlign.Center" />
 
-    <RadzenTabs SelectedIndex="tabIndex" SelectedIndexChanged="@(i => tabIndex = i)">
+    <RadzenTabs SelectedIndex="tabIndex" SelectedIndexChanged="OnTabChanged">
         <Tabs>
             <RadzenTabsItem Text="Por cliente">
                 <RadzenRow Gap="1rem" class="rz-mb-3">
@@ -214,14 +214,36 @@ else
         var usuariosTask = SeguridadService.GetUsuarios(null, null, null, false, false).AsTask();
         await Task.WhenAll(clientesTask, usuariosTask);
         clientes = clientesTask.Result ?? new();
-        todosLosUsuarios = usuariosTask.Result ?? new();
+        // El endpoint de usuarios no aplica el filtro de habilitados que manda el servicio: se filtra acá para no ofrecer
+        // usuarios dados de baja.
+        todosLosUsuarios = (usuariosTask.Result ?? new()).Where(u => u.Habilitado).ToList();
         idsAdminFijos = todosLosUsuarios.Where(u => u.Perfil == 1).Select(u => u.IdUsuario).ToHashSet();
         showForm = true;
     }
 
+    /// <summary>
+    /// Las dos pestañas guardan la lista completa (reemplazo). Al entrar a una pestaña se vuelve a leer su selección para no
+    /// guardar sobre datos viejos (por ejemplo, lo que se acaba de asignar desde la otra pestaña). Si tiene cambios sin guardar
+    /// se conservan, y Guardar verifica antes que nadie haya cambiado las asignaciones.
+    /// </summary>
+    async Task OnTabChanged(int i)
+    {
+        tabIndex = i;
+        if (i == 0 && clienteCargado != null && !HayCambios)
+            await CargarVendedoresAsignados();
+        else if (i == 1 && vendedorCargado != null && !HayCambiosVendedor)
+            await CargarClientesAsignados();
+    }
+
+    Task<bool?> ConfirmarDescartar() =>
+        RadzenDialogService.Confirm("Hay cambios sin guardar. ¿Descartarlos?", MensajesHelper.Title,
+                                    RadzenDialogService.ConfirmOptions("Descartar", "Volver"));
+
     // ---------- Por cliente ----------
 
     Cliente clienteSeleccionado;
+    Cliente clienteCargado;     // cliente cuya lista de vendedores está en pantalla
+    int cargaCliente;           // descarta respuestas de selecciones anteriores
     List<VendedorPorCliente> vendedoresAsignados = new();
     List<VendedorPorCliente> snapshot = new();
     HashSet<int> idsOriginales = new();
@@ -232,16 +254,33 @@ else
     // Ids de los vendedores de vendedoresAsignados: se recalcula al cambiar la lista, no en cada fila de la grilla de usuarios
     HashSet<int> idsVendedores = new();
 
-    bool HayCambios => clienteSeleccionado != null && !IdsActuales.SetEquals(idsOriginales.Where(id => !idsAdminFijos.Contains(id)));
+    bool HayCambios => clienteCargado != null && !IdsActuales.SetEquals(SinAdmins(idsOriginales));
 
-    HashSet<int> IdsActuales => idsVendedores.Where(id => !idsAdminFijos.Contains(id)).ToHashSet();
+    HashSet<int> IdsActuales => SinAdmins(idsVendedores);
 
-    async Task OnClienteChange(object value) => await CargarVendedoresAsignados();
+    HashSet<int> SinAdmins(IEnumerable<int> ids) => ids.Where(id => !idsAdminFijos.Contains(id)).ToHashSet();
+
+    async Task OnClienteChange(object value)
+    {
+        if (clienteSeleccionado?.IdCliente == clienteCargado?.IdCliente)
+            return;
+
+        if (HayCambios && await ConfirmarDescartar() != true)
+        {
+            clienteSeleccionado = clienteCargado;
+            return;
+        }
+
+        await CargarVendedoresAsignados();
+    }
 
     async Task CargarVendedoresAsignados()
     {
-        if (clienteSeleccionado?.IdCliente == null)
+        int carga = ++cargaCliente;
+        var cliente = clienteSeleccionado;
+        if (cliente?.IdCliente == null)
         {
+            clienteCargado = null;
             vendedoresAsignados = new();
             idsVendedores = new();
             idsOriginales = new();
@@ -249,7 +288,23 @@ else
             return;
         }
 
-        vendedoresAsignados = await VendedoresPorClienteService.GetVendedoresPorCliente(clienteSeleccionado.IdCliente.Value) ?? new();
+        List<VendedorPorCliente> asignados;
+        try
+        {
+            asignados = await VendedoresPorClienteService.GetVendedoresPorCliente(cliente.IdCliente.Value) ?? new();
+        }
+        catch (HttpRequestException)
+        {
+            if (carga == cargaCliente)
+                RadzenDialogService.NotifyInternalServerError();
+            return;
+        }
+
+        if (carga != cargaCliente)
+            return; // llegó tarde: ya se eligió otro cliente
+
+        clienteCargado = cliente;
+        vendedoresAsignados = asignados;
         idsOriginales = vendedoresAsignados.Select(v => v.IdUsuario).ToHashSet();
         AgregarAdminsFijos();
         snapshot = vendedoresAsignados.Select(ClonarVendedor).ToList();
@@ -263,7 +318,7 @@ else
             if (!vendedoresAsignados.Any(v => v.IdUsuario == admin.IdUsuario))
                 vendedoresAsignados.Insert(0, new VendedorPorCliente
                 {
-                    IdCliente = clienteSeleccionado.IdCliente.Value,
+                    IdCliente = clienteCargado.IdCliente.Value,
                     IdUsuario = admin.IdUsuario,
                     NombreUsuario = admin.NombreUsuario,
                     ApellidoYNombre = admin.ApellidoYNombre
@@ -293,12 +348,12 @@ else
 
     async Task AgregarVendedor(Usuario u)
     {
-        if (idsVendedores.Contains(u.IdUsuario))
+        if (clienteCargado == null || idsVendedores.Contains(u.IdUsuario))
             return;
 
         vendedoresAsignados.Add(new VendedorPorCliente
         {
-            IdCliente = clienteSeleccionado.IdCliente.Value,
+            IdCliente = clienteCargado.IdCliente.Value,
             IdUsuario = u.IdUsuario,
             NombreUsuario = u.NombreUsuario,
             ApellidoYNombre = u.ApellidoYNombre
@@ -324,31 +379,54 @@ else
 
     async Task Guardar()
     {
-        if (clienteSeleccionado?.IdCliente == null)
+        var cliente = clienteCargado;
+        if (cliente?.IdCliente == null)
             return;
 
-        var ids = vendedoresAsignados.Where(v => !idsAdminFijos.Contains(v.IdUsuario)).Select(v => v.IdUsuario).ToList();
+        var ids = IdsActuales.ToList();
 
         if (!await RadzenDialogService.ConfirmOperation())
             return;
 
+        bool ok = false, desactualizado = false;
         RadzenDialogService.OpenBusyWithLoader("Guardando...");
-        var ok = await VendedoresPorClienteService.PostVendedoresPorCliente(clienteSeleccionado.IdCliente.Value, ids);
+        try
+        {
+            // Se guarda la lista completa: si las asignaciones cambiaron desde que se cargaron (desde la otra pestaña u otro
+            // usuario), guardar pisaría esos cambios. En ese caso no se guarda y se recarga.
+            var actuales = await VendedoresPorClienteService.GetVendedoresPorCliente(cliente.IdCliente.Value) ?? new();
+            desactualizado = !SinAdmins(actuales.Select(v => v.IdUsuario)).SetEquals(SinAdmins(idsOriginales));
+            if (!desactualizado)
+                ok = await VendedoresPorClienteService.PostVendedoresPorCliente(cliente.IdCliente.Value, ids);
+        }
+        catch (HttpRequestException) { }
+        finally
+        {
+            RadzenDialogService.CloseDialog();
+        }
 
-        if (ok)
+        if (desactualizado)
+        {
             await CargarVendedoresAsignados();
+            await RadzenDialogService.ShowAlertAsync("Las asignaciones de este cliente cambiaron desde que se cargaron (por ejemplo, desde la pestaña «Por vendedor»). Se recargaron: revisalas y volvé a guardar.", MensajesHelper.Title);
+            return;
+        }
 
-        RadzenDialogService.CloseDialog();
-
-        if (ok)
-            RadzenDialogService.NotifySuccess();
-        else
+        if (!ok)
+        {
             RadzenDialogService.NotifyInternalServerError();
+            return;
+        }
+
+        RadzenDialogService.NotifySuccess();
+        await CargarVendedoresAsignados();
     }
 
     // ---------- Por vendedor ----------
 
     Usuario vendedorSeleccionado;
+    Usuario vendedorCargado;    // vendedor cuya lista de clientes está en pantalla
+    int cargaVendedor;          // descarta respuestas de selecciones anteriores
     List<Cliente> clientesAsignados = new();
     List<Cliente> snapshotClientes = new();
     HashSet<int> idsClientesOriginales = new();
@@ -359,14 +437,29 @@ else
     // Ids de clientesAsignados: se recalcula al cambiar la lista, no en cada fila de la grilla de todos los clientes
     HashSet<int> idsClientes = new();
 
-    bool HayCambiosVendedor => vendedorSeleccionado != null && !idsClientes.SetEquals(idsClientesOriginales);
+    bool HayCambiosVendedor => vendedorCargado != null && !idsClientes.SetEquals(idsClientesOriginales);
 
-    async Task OnVendedorChange(object value) => await CargarClientesAsignados();
+    async Task OnVendedorChange(object value)
+    {
+        if (vendedorSeleccionado?.IdUsuario == vendedorCargado?.IdUsuario)
+            return;
+
+        if (HayCambiosVendedor && await ConfirmarDescartar() != true)
+        {
+            vendedorSeleccionado = vendedorCargado;
+            return;
+        }
+
+        await CargarClientesAsignados();
+    }
 
     async Task CargarClientesAsignados()
     {
-        if (vendedorSeleccionado == null || idsAdminFijos.Contains(vendedorSeleccionado.IdUsuario))
+        int carga = ++cargaVendedor;
+        var vendedor = vendedorSeleccionado;
+        if (vendedor == null || idsAdminFijos.Contains(vendedor.IdUsuario))
         {
+            vendedorCargado = null;
             clientesAsignados = new();
             idsClientes = new();
             idsClientesOriginales = new();
@@ -374,7 +467,23 @@ else
             return;
         }
 
-        clientesAsignados = await VendedoresPorClienteService.GetClientesPorVendedor(vendedorSeleccionado.IdUsuario) ?? new();
+        List<Cliente> asignados;
+        try
+        {
+            asignados = await VendedoresPorClienteService.GetClientesPorVendedor(vendedor.IdUsuario) ?? new();
+        }
+        catch (HttpRequestException)
+        {
+            if (carga == cargaVendedor)
+                RadzenDialogService.NotifyInternalServerError();
+            return;
+        }
+
+        if (carga != cargaVendedor)
+            return; // llegó tarde: ya se eligió otro vendedor
+
+        vendedorCargado = vendedor;
+        clientesAsignados = asignados;
         idsClientesOriginales = clientesAsignados.Select(c => c.IdCliente!.Value).ToHashSet();
         snapshotClientes = clientesAsignados.Select(ClonarCliente).ToList();
         await ReloadGridsVendedor();
@@ -394,7 +503,7 @@ else
 
     async Task AgregarCliente(Cliente c)
     {
-        if (idsClientes.Contains(c.IdCliente!.Value))
+        if (vendedorCargado == null || idsClientes.Contains(c.IdCliente!.Value))
             return;
 
         clientesAsignados.Add(ClonarCliente(c));
@@ -418,25 +527,45 @@ else
 
     async Task GuardarVendedor()
     {
-        if (vendedorSeleccionado == null)
+        var vendedor = vendedorCargado;
+        if (vendedor == null)
             return;
 
-        var ids = clientesAsignados.Select(c => c.IdCliente!.Value).ToList();
+        var ids = idsClientes.ToList();
 
         if (!await RadzenDialogService.ConfirmOperation())
             return;
 
+        bool ok = false, desactualizado = false;
         RadzenDialogService.OpenBusyWithLoader("Guardando...");
-        var ok = await VendedoresPorClienteService.PostClientesPorVendedor(vendedorSeleccionado.IdUsuario, ids);
+        try
+        {
+            // Mismo control que en "Por cliente": no pisar asignaciones hechas después de cargar la lista.
+            var actuales = await VendedoresPorClienteService.GetClientesPorVendedor(vendedor.IdUsuario) ?? new();
+            desactualizado = !actuales.Select(c => c.IdCliente!.Value).ToHashSet().SetEquals(idsClientesOriginales);
+            if (!desactualizado)
+                ok = await VendedoresPorClienteService.PostClientesPorVendedor(vendedor.IdUsuario, ids);
+        }
+        catch (HttpRequestException) { }
+        finally
+        {
+            RadzenDialogService.CloseDialog();
+        }
 
-        if (ok)
+        if (desactualizado)
+        {
             await CargarClientesAsignados();
+            await RadzenDialogService.ShowAlertAsync("Los clientes de este vendedor cambiaron desde que se cargaron (por ejemplo, desde la pestaña «Por cliente»). Se recargaron: revisalos y volvé a guardar.", MensajesHelper.Title);
+            return;
+        }
 
-        RadzenDialogService.CloseDialog();
-
-        if (ok)
-            RadzenDialogService.NotifySuccess();
-        else
+        if (!ok)
+        {
             RadzenDialogService.NotifyInternalServerError();
+            return;
+        }
+
+        RadzenDialogService.NotifySuccess();
+        await CargarClientesAsignados();
     }
 }

@@ -36,12 +36,14 @@
     {
         if (cliente.IdCliente == null)
         {
+            // Mismos clientes que la grilla de Clientes (la cartera de "Vendedores por cliente"), sin los que ya son especiales
             Esnuevo = true;
-            clientes = await ClientesService.GetClientes(clienteEspecial: false);
+            clientes = (await ClientesService.GetCartera() ?? new()).Where(c => !c.ClienteEspecial).ToList();
         }
         else
         {
-            clientes = await ClientesService.GetClientes(clienteEspecial: null);
+            // Editar / ver: el cliente ya viene de la grilla, no hace falta volver a traer todos
+            clientes = new() { cliente };
             idCliente = (int)cliente.IdCliente;
             observaciones = cliente.Observaciones;
         }
@@ -50,7 +52,19 @@
 
     async Task Guardar()
     {
-        await ClientesService.PostCLiente(new Cliente() { IdCliente = idCliente, Observaciones = observaciones });
+        if (idCliente <= 0)
+        {
+            NotificationService.Notify(NotificationSeverity.Warning, MensajesHelper.Title, "Seleccioná un cliente");
+            return;
+        }
+
+        var response = await ClientesService.PostCLiente(new Cliente() { IdCliente = idCliente, Observaciones = observaciones });
+        if (!response.IsOk)
+        {
+            NotificationService.Notify(NotificationSeverity.Error, MensajesHelper.Title, "No se pudo guardar el cliente");
+            return;
+        }
+
         NotificationService.Notify(NotificationSeverity.Success, MensajesHelper.Title, MensajesHelper.SaveSuccess());
         DialogService.Close();
     }

@@ -22,7 +22,7 @@
     <RadzenDataGrid Data="clientes" AllowFiltering="true" AllowSorting="true" AllowVirtualization="true" Density="Density.Compact"
                     FilterCaseSensitivity="FilterCaseSensitivity.CaseInsensitive" FilterMode="FilterMode.Simple"
                     SelectionMode="DataGridSelectionMode.Single" RowSelect="@((ClienteListaPrecio c) => seleccionado = c)"
-                    EmptyText="No tenés clientes asignados" ShowEmptyMessage="true" Style="height: 38vh;">
+                    EmptyText="@TextoVacio" ShowEmptyMessage="true" Style="height: 38vh;">
         <Columns>
             <RadzenDataGridColumn Property="@nameof(ClienteListaPrecio.CodigoCliente)" Title="Código" TextAlign="TextAlign.Right" Width="90px" />
             <RadzenDataGridColumn Property="@nameof(ClienteListaPrecio.RazonSocial)" Title="Cliente" />
@@ -89,7 +89,7 @@ else
 }
 
 @code {
-    bool showForm, esAdministrador;
+    bool showForm, esAdministrador, errorCarga;
     List<ClienteListaPrecio> clientes = new();
     ClienteListaPrecio seleccionado;
 
@@ -97,9 +97,18 @@ else
     {
         await SeguridadService.ValidatePageAccess();
         esAdministrador = SesionDTO.Rol == "1";
-        clientes = await ListasPrecioService.GetMisListas();
+        var resultado = await ListasPrecioService.GetMisListas();
+        errorCarga = resultado == null;
+        clientes = resultado ?? new();
+        if (errorCarga)
+            RadzenDialogService.NotifyInternalServerError();
         showForm = true;
     }
+
+    // Grilla vacía: puede ser un error, la cartera vacía o un filtro sin coincidencias
+    string TextoVacio => errorCarga ? "No se pudieron cargar tus clientes. Actualizá la página para reintentar."
+                       : clientes.Count == 0 && !esAdministrador ? "No tenés clientes asignados. Pedile a un administrador que te los asigne en «Vendedores por cliente»."
+                       : "No hay clientes para mostrar";
 
     static string Titulo(ClienteListaPrecio c)
     {
@@ -115,7 +124,9 @@ else
 
         if (response.IsOk)
             await JSFunction.DownloadFile(response.DataBytes, response.Message ?? $"{c.NombreLista}.xlsx");
-        else
+        else if (response.IsForbidden || response.IsNotFound)
             await RadzenDialogService.ShowAlertAsync("No se pudo descargar la lista de precios. Verifique que el cliente siga asignado a su cartera.", MensajesHelper.Title);
+        else
+            RadzenDialogService.Notify(NotificationSeverity.Error, "No se pudo descargar la lista de precios", response.Message ?? "");
     }
 }
