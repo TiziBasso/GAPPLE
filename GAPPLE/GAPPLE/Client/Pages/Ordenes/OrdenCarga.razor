@@ -1,4 +1,8 @@
 @page "/orden/creacion"
+@page "/orden/creacion/excel"
+@page "/orden/edicion/{CodOrden}"
+
+@* Pantalla única de órdenes: alta y edición, carga manual en grilla y carga por Excel *@
 
 @inject SeguridadService SeguridadService
 @inject ProductosService ProductosService
@@ -157,12 +161,12 @@
                     <RadzenStack Orientation="Orientation.Horizontal" AlignItems=AlignItems.Center Style="height:100%;">
                         <RadzenStack Orientation="Orientation.Horizontal" Gap="0">
                             <RadzenLabel Text="F:" />
-                            <RadzenCheckBox @bind-Value="@orden.Factura" />
+                            <RadzenCheckBox @bind-Value="@orden.Factura" TValue="bool" Change="ChequearFactura" />
                         </RadzenStack>
 
                         <RadzenStack Orientation="Orientation.Horizontal" Gap="0">
                             <RadzenLabel Text="P:" />
-                            <RadzenCheckBox @bind-Value="@orden.Presupuesto" />
+                            <RadzenCheckBox @bind-Value="@orden.Presupuesto" TValue="bool" Change="ChequearPresupuesto" />
                         </RadzenStack>
                     </RadzenStack>
                 </RadzenColumn>
@@ -215,6 +219,8 @@
                         AllowSorting=false AllowFiltering=true AllowColumnResize=true FilterMode="FilterMode.Simple">
             <HeaderTemplate>
                 <RadzenStack Orientation="Orientation.Horizontal" AlignItems="AlignItems.Center" Gap="1.5rem">
+                    <RadzenButton ButtonStyle="ButtonStyle.Primary" Icon="upload_file" Text="Cargar Excel" Click="AbrirModalExcel" Size="ButtonSize.Small"
+                                  Disabled="@(!catalogo.Any())" />
                     <RadzenStack Orientation="Orientation.Horizontal" AlignItems="AlignItems.Center" Gap="0.3rem">
                         <RadzenCheckBox @bind-Value="soloCargados" Name="soloCargados" Change="@((bool _) => FiltrarGrilla())" Disabled="@(!catalogo.Any())" />
                         <RadzenLabel Text="Ver solo productos cargados" Component="soloCargados" />
@@ -357,6 +363,11 @@ else
 }
 
 @code {
+    [Parameter] public string CodOrden { get; set; }
+
+    bool modoEdicion => !string.IsNullOrEmpty(CodOrden);
+    bool esPresupuestoOriginal;
+
     Orden orden = new() { IdEstado = 1 };
     string entrega;
     EditContext editContext;
@@ -412,8 +423,93 @@ else
         var aux = await OfertasService.GetOfertas(null, null, null, true);
         ofertas = [.. aux.Where(x => x.Desde < DateTime.Now && x.Hasta > DateTime.Now)];
 
+        if (modoEdicion && !await CargarOrdenExistente())
+            return;
+
         editContext = new(orden);
         showForm = true;
+    }
+
+    /// <summary>
+    /// Edición: trae la orden y vuelca su detalle sobre el catálogo del cliente / lista de precios.
+    /// Los renglones guardados conservan su precio y su descuento para que el total no cambie al abrir la orden.
+    /// </summary>
+    async Task<bool> CargarOrdenExistente()
+    {
+        orden = await OrdenesService.GetOrden(CodOrden, true);
+        if (orden == null || orden.IdEstado != 1)
+        {
+            await DialogService.Alert(orden == null ? "No se encontró la orden" : "La orden ya cambió de estado y no puede ser editada");
+            NavigationManager.NavigateTo("ordenes");
+            return false;
+        }
+
+        orden.CodigoOrdenOriginal = orden.CodigoOrden;
+        esPresupuestoOriginal = orden.Presupuesto;
+        orden.Factura = !orden.Presupuesto;
+
+        var tSucursales = ClientesService.GetSucursalesPorCliente(orden.CodCliente).AsTask();
+        var tEspeciales = OfertasService.GetOfertasEspeciales(null, null, null, true, orden.CodCliente).AsTask();
+        var tCatalogo = string.IsNullOrEmpty(orden.CodListaPrecio)
+            ? Task.FromResult(new List<ProductoOrden>())
+            : ProductosService.GetCatalogoOrden(orden.CodListaPrecio, orden.CodCliente).AsTask();
+        await Task.WhenAll(tSucursales, tEspeciales, tCatalogo);
+
+        sucursalesPorClientes = tSucursales.Result;
+        if (sucursalesPorClientes.Count == 0)
+        {
+            unico = true;
+            var cliente = clientes.Find(x => x.CodigoCliente == orden.CodCliente);
+            entrega = $"{cliente?.Domicilio}, {cliente?.Localidad}, {cliente?.CodigoPostal}";
+        }
+        else if (sucursalesPorClientes.Count == 1)
+        {
+            unico = true;
+            entrega = sucursalesPorClientes.First().DireccionCompleta;
+        }
+
+        ofertasEspeciales = [.. tEspeciales.Result.Where(x => x.Desde < DateTime.Now && x.Hasta > DateTime.Now)];
+        ofertasSeleccionadas.AddRange(ofertas.Where(o => orden.Ofertas.Contains(o.IdOferta)).Select(x => x.IdOferta));
+        ofertasEspecialesSeleccionadas.AddRange(ofertasEspeciales.Where(o => orden.Ofertas.Contains(o.IdOferta)).Select(x => x.IdOferta));
+
+        // detalle.Descuento ya tiene "horneada" la oferta de la orden: se deriva el descuento base
+        // para que RecalcularOfertas() la vuelva a aplicar y el total quede idéntico al guardado.
+        var codigosPreseleccionados = ofertas.Concat(ofertasEspeciales)
+            .Where(o => orden.Ofertas.Contains(o.IdOferta))
+            .SelectMany(o => (o.Inclusiones ?? string.Empty)
+                .Split('|', StringSplitOptions.RemoveEmptyEntries)
+                .Select(codigo => new { CodigoProducto = codigo, Oferta = o }))
+            .GroupBy(x => x.CodigoProducto)
+            .ToDictionary(g => g.Key, g => g.Select(x => x.Oferta).ToList());
+
+        var nuevo = tCatalogo.Result ?? new();
+        foreach (var d in orden.Detalle)
+        {
+            var fila = nuevo.FirstOrDefault(x => x.CodigoProducto == d.CodProducto);
+            if (fila == null)
+            {
+                // Producto que ya no está en el catálogo (pasivo, sin familia, etc.): se conserva en la orden
+                fila = new ProductoOrden { IdProducto = d.IdProducto, CodigoProducto = d.CodProducto, Descripcion = d.Descripcion };
+                nuevo.Add(fila);
+            }
+
+            fila.CantidadSeleccionada = d.Cantidad;
+            fila.CantidadProbador = d.CantidadProbador;
+            fila.CantidadObsequio = d.CantidadObsequio;
+            fila.Precio = d.Precio;
+
+            decimal descuentoOferta = codigosPreseleccionados.TryGetValue(d.CodProducto, out var ofertasDelProducto)
+                ? ofertasDelProducto.Max(o => o.Descuento)
+                : 0;
+            fila.DescuentoCliente = descuentoOferta > 0 && descuentoOferta < 100
+                ? 100m - (1m - d.Descuento / 100m) / (1m - descuentoOferta / 100m) * 100m
+                : d.Descuento;
+        }
+
+        // Al abrir una orden se muestra primero lo que ya tiene cargado
+        soloCargados = true;
+        await AplicarCatalogo(nuevo);
+        return true;
     }
 
     /// <summary>
@@ -431,17 +527,19 @@ else
         RadzenDialogService.CloseDialog();
     }
 
+    static bool EstaCargado(ProductoOrden x) => x.CantidadSeleccionada != 0 || x.CantidadProbador != 0 || x.CantidadObsequio != 0;
+
     async Task AplicarCatalogo(List<ProductoOrden> nuevo)
     {
         var cargados = catalogo
-            .Where(x => x.CantidadSeleccionada != 0 || x.CantidadProbador != 0 || x.CantidadObsequio != 0 || x.DescuentoManual != null)
+            .Where(x => EstaCargado(x) || x.DescuentoManual != null)
             .ToDictionary(x => x.CodigoProducto);
 
         catalogo = nuevo;
 
         foreach (var p in catalogo)
         {
-            if (cargados.TryGetValue(p.CodigoProducto, out var previo))
+            if (cargados.Remove(p.CodigoProducto, out var previo))
             {
                 p.CantidadSeleccionada = previo.CantidadSeleccionada;
                 p.CantidadProbador = previo.CantidadProbador;
@@ -450,15 +548,118 @@ else
             }
         }
 
-        // Respeta el orden de prc_get_Lineas y deja solo las marcas con productos
-        var lineasConProductos = catalogo.Select(x => x.Linea).Distinct().ToHashSet();
+        // Lo cargado que no está en el nuevo catálogo (p. ej. vino del Excel o de la orden guardada) no se pierde
+        catalogo.AddRange(cargados.Values.Where(EstaCargado));
+
+        ActualizarLineas();
+        await RecalcularOfertas();
+    }
+
+    /// <summary>Respeta el orden de prc_get_Lineas y deja solo las marcas con productos.</summary>
+    void ActualizarLineas()
+    {
+        var lineasConProductos = catalogo.Select(x => x.Linea).Where(x => !string.IsNullOrEmpty(x)).Distinct().ToHashSet();
         lineasCatalogo = lstLineas.Where(lineasConProductos.Contains)
             .Concat(lineasConProductos.Where(x => !lstLineas.Contains(x)))
             .ToList();
         if (lineaSeleccionada == null || !lineasCatalogo.Contains(lineaSeleccionada))
             lineaSeleccionada = lineasCatalogo.FirstOrDefault();
+    }
 
+    async Task AbrirModalExcel()
+    {
+        if (string.IsNullOrEmpty(orden.CodCliente) || string.IsNullOrEmpty(orden.CodListaPrecio))
+        {
+            NotificationService.Notify(NotificationSeverity.Info, "Debe seleccionar un cliente y una lista de precios");
+            return;
+        }
+
+        await DialogService.OpenAsync<SubirArchivoExcelModal>(
+            "Cargar productos desde Excel",
+            new()
+            {
+                { "CodCliente", orden.CodCliente },
+                { "CodListaPrecio", orden.CodListaPrecio },
+                { "OfertasSeleccionadas", ofertasSeleccionadas.Any() ? string.Join(",", ofertasSeleccionadas) : null },
+                { "Callback", EventCallback.Factory.Create<List<ProductoArchivo>>(this, CargarProductosExcel) }
+            },
+            new()
+            {
+                Width = "fit-content",
+                Height = "fit-content",
+                Style = "max-width:70vw;",
+                ShowClose = true,
+                CloseDialogOnEsc = true,
+                CloseDialogOnOverlayClick = false
+            });
+    }
+
+    /// <summary>
+    /// Vuelca el archivo sobre la grilla: los productos del Excel toman las cantidades del archivo.
+    /// Si ya había productos cargados se pregunta si se reemplazan o se conservan.
+    /// </summary>
+    async Task CargarProductosExcel(List<ProductoArchivo> productos)
+    {
+        DialogService.Close();
+        if (productos == null || !productos.Any()) return;
+
+        if (catalogo.Any(EstaCargado))
+        {
+            var reemplazar = await DialogService.Confirm(
+                "Ya hay productos cargados en la orden. ¿Desea quitarlos y dejar solo los del archivo? (No: se conservan y se actualizan los productos del archivo)",
+                MensajesHelper.Title,
+                new() { OkButtonText = "Sí, reemplazar", CancelButtonText = "No, conservar", ShowClose = false });
+
+            if (reemplazar == true)
+            {
+                foreach (var p in catalogo)
+                {
+                    p.CantidadSeleccionada = p.CantidadProbador = p.CantidadObsequio = 0;
+                    p.DescuentoManual = null;
+                }
+            }
+        }
+
+        // El servidor ya incluye los complementos: entran bonificados
+        var codigosComplemento = productos
+            .Where(p => !string.IsNullOrEmpty(p.CodComplemento))
+            .Select(p => p.CodComplemento)
+            .ToHashSet();
+
+        foreach (var p in productos)
+        {
+            var fila = catalogo.FirstOrDefault(x => x.CodigoProducto == p.CodigoProducto);
+            if (fila == null)
+            {
+                fila = new ProductoOrden
+                {
+                    IdProducto = p.IdProducto,
+                    CodigoProducto = p.CodigoProducto,
+                    Descripcion = p.Descripcion,
+                    Linea = p.Linea,
+                    Precio = p.Precio,
+                    Pasivo = p.Pasivo,
+                    CodComplemento = p.CodComplemento
+                };
+                catalogo.Add(fila);
+            }
+
+            fila.CantidadSeleccionada = p.CantidadSeleccionada;
+            fila.CantidadProbador = p.CantidadProbador;
+            fila.CantidadObsequio = p.CantidadObsequio;
+            fila.DescuentoCliente = p.DescuentoCliente;
+            if (codigosComplemento.Contains(p.CodigoProducto))
+                fila.DescuentoTotal = DescuentosHelper.Complemento;
+        }
+
+        // Si se conservó lo cargado, el complemento suma también a los principales que no venían en el archivo
+        foreach (var principal in productos.Where(p => !string.IsNullOrEmpty(p.CodComplemento)))
+            ActualizarComplemento(catalogo.First(x => x.CodigoProducto == principal.CodigoProducto));
+
+        ActualizarLineas();
+        soloCargados = true;
         await RecalcularOfertas();
+        NotificationService.Notify(NotificationSeverity.Success, $"Se cargaron {productos.Count} productos desde el archivo");
     }
 
     /// <summary>Espera a que se deje de tipear (250 ms) para no redibujar la grilla en cada tecla.</summary>
@@ -720,7 +921,12 @@ else
                 error = true;
             }
             else
-                orden.Linea = string.Join(",", cargados.Select(x => x.Linea).Where(x => !string.IsNullOrEmpty(x)).Distinct());
+            {
+                var lineas = cargados.Select(x => x.Linea).Where(x => !string.IsNullOrEmpty(x)).Distinct().ToList();
+                // En edición, si los productos no traen línea (fuera del catálogo) se mantiene la de la orden
+                if (lineas.Any())
+                    orden.Linea = string.Join(",", lineas);
+            }
         }
 
         return !error;
@@ -748,7 +954,9 @@ else
             if (await DialogService.Confirm(MensajesHelper.Confirm("confirmar", $"el pedido por un monto aproximado de ${montoAprox}"), MensajesHelper.Title, new() { OkButtonText = "Sí", CancelButtonText = "No" }) == true)
             {
                 RadzenDialogService.OpenBusyWithLoader("Guardando...");
-                var result = await OrdenesService.PostPedido(orden);
+                var result = modoEdicion
+                    ? await OrdenesService.PutPedido(orden)
+                    : await OrdenesService.PostPedido(orden);
                 RadzenDialogService.CloseDialog();
                 if (result.IsOk)
                 {
@@ -758,6 +966,31 @@ else
                 else
                     NotificationService.Notify(NotificationSeverity.Error, MensajesHelper.ErrorSummary500, MensajesHelper.ErrorDetail500);
             }
+        }
+    }
+
+    // Edición: no se puede pasar a F / P si ya existe la orden "hermana" de ese tipo
+    private async Task ChequearFactura()
+    {
+        if (!modoEdicion || !orden.Factura || orden.Factura != esPresupuestoOriginal) return;
+
+        if (await OrdenesService.GetOrden($"F{orden.CodigoOrdenOriginal.Substring(1)}", false) != null)
+        {
+            NotificationService.Notify(NotificationSeverity.Error, "Ya existe una orden del tipo factura");
+            orden.Factura = false;
+            orden.Presupuesto = true;
+        }
+    }
+
+    private async Task ChequearPresupuesto()
+    {
+        if (!modoEdicion || !orden.Presupuesto || orden.Presupuesto != !esPresupuestoOriginal) return;
+
+        if (await OrdenesService.GetOrden($"X{orden.CodigoOrdenOriginal.Substring(1)}", false) != null)
+        {
+            NotificationService.Notify(NotificationSeverity.Error, "Ya existe una orden del tipo presupuesto");
+            orden.Factura = true;
+            orden.Presupuesto = false;
         }
     }
 

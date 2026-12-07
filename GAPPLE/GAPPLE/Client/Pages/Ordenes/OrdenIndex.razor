@@ -85,7 +85,6 @@
 
     <RadzenStack Orientation=Orientation.Horizontal Gap="10px" class="rz-mb-1 rz-mt-3">
         <RadzenButton Text="Agregar orden" Icon="add" ButtonStyle="ButtonStyle.Secondary" Size=ButtonSize.Small Click="NuevaOrden" Visible=@(alta) />
-        <RadzenButton Text="Agregar orden por excel" Icon="attach_file_add" ButtonStyle="ButtonStyle.Info" Size=ButtonSize.Small Click="NuevaOrdenPorArchivo" Visible=@(alta) />
         <RadzenButton Text="Exportar a Excel" Icon="download" ButtonStyle="ButtonStyle.Success" Size=ButtonSize.Small Click="Export"
                       IsBusy=exportando BusyText="Exportando..." Disabled=@(isLoading || !lstOrdenes.Any()) />
     </RadzenStack>
@@ -511,11 +510,6 @@ else
     void NuevaOrden()
     {
         NavigationManager.NavigateTo("/orden/creacion");
-    }
-
-    void NuevaOrdenPorArchivo()
-    {
-        NavigationManager.NavigateTo("/orden/creacion/excel");
     }
 
     void EditarOrden(Orden orden)

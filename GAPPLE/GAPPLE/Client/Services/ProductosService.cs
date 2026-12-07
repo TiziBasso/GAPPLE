@@ -139,10 +139,15 @@ namespace GAPPLE.Client.Services
         public async ValueTask<List<ProductoOrden>> GetCatalogoOrden(string codListaPrecio, string codCliente)
         {
             var response = await HttpClient.GetAsync($"{REQUEST_URI_BASE}/catalogoorden?codListaPrecio={WebUtility.UrlEncode(codListaPrecio)}&codCliente={WebUtility.UrlEncode(codCliente)}");
-            if (response.StatusCode == HttpStatusCode.OK)
-                return await response.Content.ReadFromJsonAsync<List<ProductoOrden>>() ?? new();
-            else
+            if (response.StatusCode != HttpStatusCode.OK)
                 return new();
+
+            var productos = await response.Content.ReadFromJsonAsync<List<ProductoOrden>>() ?? new();
+            // El JSON trae DescuentoTotal y su setter lo guarda como DescuentoManual: sin esto la
+            // bonificación del cliente y las ofertas quedan congeladas en el valor que vino del servidor.
+            foreach (var p in productos)
+                p.DescuentoManual = null;
+            return productos;
         }
 
         public async ValueTask<List<ProductosComplementos>> GetProductosComplementos()
