@@ -1,0 +1,1002 @@
+@page "/orden/creacion"
+@page "/orden/creacion/excel"
+@page "/orden/edicion/{CodOrden}"
+
+@* Pantalla única de órdenes: alta y edición, carga manual en grilla y carga por Excel *@
+
+@inject SeguridadService SeguridadService
+@inject ProductosService ProductosService
+@inject OrdenesService OrdenesService
+@inject ClientesService ClientesService
+@inject NavigationManager NavigationManager
+@inject OfertasService OfertasService
+@inject NotificationService NotificationService
+@inject DialogService DialogService
+@inject RadzenDialogService RadzenDialogService
+@inject SesionDTO SesionDTO
+@inject IJSRuntime JSRuntime
+@using System.Linq
+@using GAPPLE.Client.Components.Ordenes
+
+@if (showForm)
+{
+    <RadzenTemplateForm Data="orden" TItem="Orden" Submit="Guardar" EditContext="editContext" Style="display: grid;grid-template-rows: auto auto 1fr auto;height: calc(100vh - 83px);">
+        <DataAnnotationsValidator />
+        <CustomValidation @ref="customValidation" />
+
+        <RadzenFieldset AllowCollapse="true" Text="@($"Orden cabecera" + orden != null && orden.CodCliente != null ? clientes.Find(x => x.CodigoCliente == orden.CodCliente)!.RazonSocial : "Seleccionar cliente")">
+            <RadzenRow Style="margin-top:10px;">
+                <RadzenColumn Size="4">
+                    <RadzenStack Orientation="Orientation.Vertical" Gap="0">
+                        <RadzenLabel Text="Cliente:" />
+                        <RadzenDropDownDataGrid Data="clientes" @bind-Value="orden.CodCliente" AllowSorting=false
+                        AllowFiltering=true FilterCaseSensitivity=FilterCaseSensitivity.CaseInsensitive FilterOperator=StringFilterOperator.Contains AllowFilteringByAllStringColumns=true
+                        TextProperty="@nameof(Cliente.RazonSocial)" ValueProperty="@nameof(Cliente.CodigoCliente)"
+                        AllowVirtualization="true" Change="AsignarVariables" Name="clientes" Density="Density.Compact">
+                            <Columns>
+                                <RadzenDropDownDataGridColumn Property="@nameof(Cliente.CodigoCliente)" Title="Código" Width="4rem" />
+                                <RadzenDropDownDataGridColumn Property="@nameof(Cliente.RazonSocial)" Title="Razón Social" />
+                            </Columns>
+                        </RadzenDropDownDataGrid>
+                        <ValidationMessage For="@(() => orden.CodCliente)" />
+                    </RadzenStack>
+                </RadzenColumn>
+                <RadzenColumn Size="4">
+                    <RadzenStack Orientation="Orientation.Vertical" Gap="0">
+                        <RadzenLabel Text="Zona:" />
+                        <RadzenDropDownDataGrid Data="zonas" Disabled="true" @bind-Value="orden.Zona" AllowSorting=false
+                        TextProperty="@nameof(Zonas.Descripcion)" ValueProperty="@nameof(Zonas.CodigoTango)" AllowVirtualization="true">
+                            <Columns>
+                                <RadzenDropDownDataGridColumn Property="@nameof(Zonas.CodigoTango)" Title="Código" Width="4rem" />
+                                <RadzenDropDownDataGridColumn Property="@nameof(Zonas.Descripcion)" Title="Descripción" />
+                            </Columns>
+                        </RadzenDropDownDataGrid>
+                        <ValidationMessage For="@(() => orden.Zona)" />
+                    </RadzenStack>
+                </RadzenColumn>
+            </RadzenRow>
+
+            <RadzenRow Style="margin-top:10px;">
+                <RadzenColumn Size="4">
+                    <RadzenStack Orientation="Orientation.Vertical" Gap="0">
+                        <RadzenLabel Text="Entregar en:" Component="sucursalesporcliente" />
+                        @if (!unico)
+                        {
+
+                            <RadzenDropDownDataGrid Data="sucursalesPorClientes" @bind-Value="orden.Entrega" AllowSorting=false
+                            AllowFiltering=true FilterCaseSensitivity=FilterCaseSensitivity.CaseInsensitive FilterOperator=StringFilterOperator.Contains AllowFilteringByAllStringColumns=true
+                            TextProperty="@nameof(SucursalesPorCliente.DireccionCompleta)" ValueProperty="@nameof(SucursalesPorCliente.DireccionCompleta)"
+                            AllowVirtualization="true" Name="sucursalesporcliente" Density="Density.Compact">
+                                <Columns>
+                                    <RadzenDropDownDataGridColumn Property="@nameof(SucursalesPorCliente.Direccion)" Title="Dirección" Width="9rem" />
+                                    <RadzenDropDownDataGridColumn Property="@nameof(SucursalesPorCliente.Localidad)" Title="Localidad" Width="8rem" />
+                                    <RadzenDropDownDataGridColumn Property="@nameof(SucursalesPorCliente.CodigoPostal)" Title="Cod.Postal" Width="5rem" />
+                                    <RadzenDropDownDataGridColumn Property="@nameof(SucursalesPorCliente.Habitual)" Title="Habitual" Width="4rem">
+                                        <Template Context="sucCliente">
+                                            @if (sucCliente.Habitual)
+                                            {
+                                                <span>SÍ</span>
+                                            }
+                                            else
+                                            {
+                                                <span>NO</span>
+                                            }
+                                        </Template>
+                                    </RadzenDropDownDataGridColumn>
+                                </Columns>
+                            </RadzenDropDownDataGrid>
+                            <ValidationMessage For="@(() => orden.Entrega)" />
+                        }
+                        else
+                        {
+                            <RadzenTextBox Disabled="unico" @bind-Value=entrega />
+                        }
+
+                    </RadzenStack>
+                </RadzenColumn>
+
+                <RadzenColumn Size="4">
+                    <RadzenStack Orientation="Orientation.Vertical" Gap="0">
+                        <RadzenLabel Text="Lista de precios:" />
+                        <RadzenDropDownDataGrid Data="listasDePrecio" @bind-Value="orden.CodListaPrecio" Disabled="@(SesionDTO.Rol != "1" || string.IsNullOrEmpty(orden.CodCliente))" Density="Density.Compact"
+                        TextProperty="@nameof(ListaDePrecios.Descripcion)" ValueProperty="@nameof(ListaDePrecios.CodigoTango)" AllowVirtualization="true" Change="CargarCatalogo"
+                        FilterCaseSensitivity="FilterCaseSensitivity.CaseInsensitive" AllowFilteringByAllStringColumns=true FilterOperator="StringFilterOperator.Contains">
+                            <Columns>
+                                <RadzenDropDownDataGridColumn Property="@nameof(ListaDePrecios.CodigoTango)" Title="Código" Width="4.5rem" />
+                                <RadzenDropDownDataGridColumn Property="@nameof(ListaDePrecios.Descripcion)" Title="Descripción" />
+                            </Columns>
+                        </RadzenDropDownDataGrid>
+                        <ValidationMessage For="@(() => orden.CodListaPrecio)" />
+                    </RadzenStack>
+                </RadzenColumn>
+
+                <RadzenColumn Size="4">
+                    <RadzenStack Orientation="Orientation.Vertical" Gap="0">
+                        <RadzenLabel Text="Cond.Venta:" />
+                        <RadzenDropDownDataGrid Data="condicionesDeVenta" @bind-Value="orden.CondicionVenta" Density="Density.Compact" AllowSorting=false Disabled="@(!permisoCondicionVenta)"
+                        AllowFiltering=true FilterCaseSensitivity=FilterCaseSensitivity.CaseInsensitive FilterOperator=StringFilterOperator.Contains AllowFilteringByAllStringColumns=true
+                        TextProperty="@nameof(CondicionDeVenta.Descripcion)" ValueProperty="@nameof(CondicionDeVenta.CodigoTango)" AllowVirtualization="true">
+                            <Columns>
+                                <RadzenDropDownDataGridColumn Property="@nameof(CondicionDeVenta.CodigoTango)" Title="Código" Width="4rem" />
+                                <RadzenDropDownDataGridColumn Property="@nameof(CondicionDeVenta.Descripcion)" Title="Descripción" />
+                            </Columns>
+                        </RadzenDropDownDataGrid>
+                        <ValidationMessage For="@(() => orden.CondicionVenta)" />
+                    </RadzenStack>
+                </RadzenColumn>
+            </RadzenRow>
+
+            <RadzenRow Style="margin-top:10px;">
+                <RadzenColumn Size="3">
+                    <RadzenStack Orientation="Orientation.Vertical" Gap="0">
+                        <RadzenLabel Text="F.Entrega:" />
+                        <RadzenDatePicker @bind-Value="orden.FechaEntrega" DateFormat="dd/MM/yyyy" Min="DateTime.Today" />
+                    </RadzenStack>
+                    <ValidationMessage For="@(() => orden.FechaEntrega)" />
+                </RadzenColumn>
+
+                <RadzenColumn Size="4">
+                    <RadzenStack Orientation="Orientation.Vertical" Gap="0">
+                        <RadzenLabel Text="Transporte:" />
+                        <RadzenDropDownDataGrid Data="transportes" @bind-Value="orden.CodTransporte" Density="Density.Compact" AllowSorting=false
+                        AllowFiltering=true FilterCaseSensitivity=FilterCaseSensitivity.CaseInsensitive FilterOperator=StringFilterOperator.Contains AllowFilteringByAllStringColumns=true
+                        TextProperty="@nameof(Transporte.Descripcion)" ValueProperty="@nameof(Transporte.CodigoTango)" AllowVirtualization="true">
+                            <Columns>
+                                <RadzenDropDownDataGridColumn Property="@nameof(Transporte.CodigoTango)" Title="Código" Width="4rem" />
+                                <RadzenDropDownDataGridColumn Property="@nameof(Transporte.Descripcion)" Title="Descripción" />
+                            </Columns>
+                        </RadzenDropDownDataGrid>
+                    </RadzenStack>
+                </RadzenColumn>
+
+                <RadzenColumn Size="3">
+                    <RadzenStack Orientation="Orientation.Vertical" Gap="0">
+                        <RadzenLabel Text="O.C.:" />
+                        <RadzenTextArea @bind-Value="orden.Notas" />
+                        <ValidationMessage For="@(() => orden.Notas)" />
+                    </RadzenStack>
+                </RadzenColumn>
+
+                <RadzenColumn Size="2">
+                    <RadzenStack Orientation="Orientation.Horizontal" AlignItems=AlignItems.Center Style="height:100%;">
+                        <RadzenStack Orientation="Orientation.Horizontal" Gap="0">
+                            <RadzenLabel Text="F:" />
+                            <RadzenCheckBox @bind-Value="@orden.Factura" TValue="bool" Change="ChequearFactura" />
+                        </RadzenStack>
+
+                        <RadzenStack Orientation="Orientation.Horizontal" Gap="0">
+                            <RadzenLabel Text="P:" />
+                            <RadzenCheckBox @bind-Value="@orden.Presupuesto" TValue="bool" Change="ChequearPresupuesto" />
+                        </RadzenStack>
+                    </RadzenStack>
+                </RadzenColumn>
+            </RadzenRow>
+            <RadzenRow Style="margin-top:10px;">
+
+                <RadzenColumn Size="8">
+                    <RadzenStack Orientation="Orientation.Vertical" Gap="0">
+                        <RadzenLabel Text="Notas:" />
+                        <RadzenTextArea @bind-Value="orden.ObservacionesZentra" />
+                        <ValidationMessage For="@(() => orden.ObservacionesZentra)" />
+                    </RadzenStack>
+                </RadzenColumn>
+            </RadzenRow>
+        </RadzenFieldset>
+
+        @* SCRUM-171: filtro superior por Marca / Línea + ofertas *@
+        <RadzenRow Style="margin-top:10px;">
+            <RadzenColumn Size="3">
+                <RadzenStack Orientation="Orientation.Vertical" Gap="0">
+                    <RadzenLabel Text="Marca / Línea:" />
+                    <RadzenDropDown Data="lineasCatalogo" @bind-Value="lineaSeleccionada" Change="FiltrarGrilla"
+                                    Disabled="@(!catalogo.Any())" Placeholder="Seleccione cliente y lista de precios" />
+                </RadzenStack>
+            </RadzenColumn>
+            <RadzenColumn Size="4">
+                <RadzenStack Orientation="Orientation.Vertical" Gap="0">
+                    <RadzenLabel Text="Ofertas comunes:" />
+                    <RadzenDropDown AllowFiltering="true" AllowVirtualization="true" Data="ofertas" @bind-Value="ofertasSeleccionadas" Change="RecalcularOfertas"
+                                    TextProperty="@nameof(Oferta.Nombre)" ValueProperty="@nameof(Oferta.IdOferta)" Multiple="true" AllowClear="true"
+                                    Placeholder="Seleccionar ofertas..." MaxSelectedLabels="2" SelectAllText="Todas" SelectedItemsText="seleccionadas" />
+                </RadzenStack>
+            </RadzenColumn>
+            <RadzenColumn Size="4">
+                <RadzenStack Orientation="Orientation.Vertical" Gap="0">
+                    <RadzenLabel Text="Ofertas especiales:" />
+                    <RadzenDropDown AllowFiltering="true" AllowVirtualization="true" Data="ofertasEspeciales" @bind-Value="ofertasEspecialesSeleccionadas" Change="RecalcularOfertas"
+                                    TextProperty="@nameof(Oferta.Nombre)" ValueProperty="@nameof(Oferta.IdOferta)" Multiple="true" AllowClear="true"
+                                    Placeholder="@(string.IsNullOrEmpty(orden.CodCliente) ? "Seleccione un cliente primero" : "Seleccionar ofertas especiales...")"
+                                    Disabled="@(string.IsNullOrEmpty(orden.CodCliente))"
+                                    MaxSelectedLabels="2" SelectAllText="Todas" SelectedItemsText="seleccionadas" />
+                </RadzenStack>
+            </RadzenColumn>
+        </RadzenRow>
+
+        @* SCRUM-171: grilla unificada con el formato de la carga por Excel (reemplaza las tarjetas por familia) *@
+        <RadzenDataGrid @ref=refGrid Data="productosVisibles" Style="display:grid; grid-template-rows: auto 1fr; min-height:20rem; margin-top:10px;" ShowEmptyMessage=true
+                        EmptyText="@(catalogo.Any() ? "No hay productos que coincidan con la búsqueda" : "Seleccione un cliente y una lista de precios para ver el catálogo")"
+                        ColumnWidth="200px" Density="Density.Compact" id="skus" AllowVirtualization="true"
+                        AllowSorting=false AllowFiltering=true AllowColumnResize=true FilterMode="FilterMode.Simple">
+            <HeaderTemplate>
+                <RadzenStack Orientation="Orientation.Horizontal" AlignItems="AlignItems.Center" Gap="1.5rem">
+                    <RadzenButton ButtonStyle="ButtonStyle.Primary" Icon="upload_file" Text="Cargar Excel" Click="AbrirModalExcel" Size="ButtonSize.Small"
+                                  Disabled="@(!catalogo.Any())" />
+                    <RadzenStack Orientation="Orientation.Horizontal" AlignItems="AlignItems.Center" Gap="0.3rem">
+                        <RadzenCheckBox @bind-Value="soloCargados" Name="soloCargados" Change="@((bool _) => FiltrarGrilla())" Disabled="@(!catalogo.Any())" />
+                        <RadzenLabel Text="Ver solo productos cargados" Component="soloCargados" />
+                    </RadzenStack>
+                    @if (BuscaEnTodoElCatalogo)
+                    {
+                        <span style="font-size:0.85rem; color:var(--rz-info);">Mostrando resultados de todo el catálogo</span>
+                    }
+                    @if (catalogo.Any() && !orden.Factura && !orden.Presupuesto)
+                    {
+                        <span style="font-size:0.85rem; color:var(--rz-warning);">Marque F y/o P para cargar cantidades</span>
+                    }
+                </RadzenStack>
+            </HeaderTemplate>
+            <Columns>
+                <RadzenDataGridColumn Property="@nameof(ProductoOrden.CodigoProducto)" Title="Cód." Width="100px">
+                    <FilterTemplate Context="filterCol">
+                        <input type="text" class="rz-textbox" style="width:100%; height:24px;" placeholder="Buscar..." autocomplete="off"
+                               value="@filtroCodigo" @oninput="@(e => OnFiltroChanged(e.Value?.ToString(), true))" />
+                    </FilterTemplate>
+                </RadzenDataGridColumn>
+                <RadzenDataGridColumn Property="@nameof(ProductoOrden.Descripcion)" Title="Descripción" Width="250px">
+                    <FilterTemplate Context="filterCol">
+                        <input type="text" class="rz-textbox" style="width:100%; height:24px;" placeholder="Buscar..." autocomplete="off"
+                               value="@filtroDescripcion" @oninput="@(e => OnFiltroChanged(e.Value?.ToString(), false))" />
+                    </FilterTemplate>
+                    <FooterTemplate>
+                        <strong style="display:block; text-align:right;">Totales de la orden:</strong>
+                    </FooterTemplate>
+                </RadzenDataGridColumn>
+                <RadzenDataGridColumn Property="@nameof(ProductoOrden.CantidadSeleccionada)" Title="Cant. P" Width="100px" TextAlign="TextAlign.Right" Visible=@(orden.Presupuesto) Filterable=false>
+                    <Template Context="data">
+                        <input type="text" class="rz-textbox rz-textbox-grid editable-cell" style="width:100%; height:20px; text-align:right;"
+                               value="@data.CantidadSeleccionada" @onchange="@(e => SetCantidad(data, e.Value))"
+                               onfocus="this.select()" autocomplete="off" inputmode="numeric" data-validate="number" arrowKeyBlocker />
+                    </Template>
+                    <FooterTemplate>
+                        <strong>@(catalogo.Sum(x => x.CantidadSeleccionada).ToString())</strong>
+                    </FooterTemplate>
+                </RadzenDataGridColumn>
+                <RadzenDataGridColumn Property="@nameof(ProductoOrden.CantidadSeleccionada)" Title="Cant F." Width="100px" TextAlign="TextAlign.Right" Visible=@(orden.Factura) Filterable=false>
+                    <Template Context="data">
+                        <input type="text" class="rz-textbox rz-textbox-grid editable-cell" style="width:100%; height:20px; text-align:right;"
+                               value="@data.CantidadSeleccionada" @onchange="@(e => SetCantidad(data, e.Value))" disabled="@orden.Presupuesto"
+                               onfocus="this.select()" autocomplete="off" inputmode="numeric" data-validate="number" arrowKeyBlocker />
+                    </Template>
+                    <FooterTemplate>
+                        <strong>@(catalogo.Sum(x => x.CantidadSeleccionada).ToString())</strong>
+                    </FooterTemplate>
+                </RadzenDataGridColumn>
+                <RadzenDataGridColumn Title="Cant. T" Width="100px" TextAlign="TextAlign.Right" Context="data" Visible=@(orden.Factura && orden.Presupuesto) Filterable=false>
+                    <Template>
+                        @(data.CantidadSeleccionada * 2)
+                    </Template>
+                    <FooterTemplate>
+                        <strong>@(catalogo.Sum(x => x.CantidadSeleccionada * 2).ToString())</strong>
+                    </FooterTemplate>
+                </RadzenDataGridColumn>
+                <RadzenDataGridColumn Visible=@(orden.Factura || orden.Presupuesto) Property="@nameof(ProductoOrden.CantidadProbador)" Title="Prob." Width="100px" TextAlign="TextAlign.Right" Filterable=false>
+                    <Template Context="data">
+                        <input type="text" class="rz-textbox rz-textbox-grid editable-cell" style="width:100%; height:20px; text-align:right;"
+                               value="@data.CantidadProbador" @onchange="@(e => data.CantidadProbador = ParseEntero(e.Value, data.CantidadProbador))"
+                               onfocus="this.select()" autocomplete="off" inputmode="numeric" data-validate="number" arrowKeyBlocker />
+                    </Template>
+                    <FooterTemplate>
+                        <strong>@(catalogo.Sum(x => x.CantidadProbador).ToString())</strong>
+                    </FooterTemplate>
+                </RadzenDataGridColumn>
+                <RadzenDataGridColumn Visible=@(orden.Factura || orden.Presupuesto) Property="@nameof(ProductoOrden.CantidadObsequio)" Title="Obseq." Width="100px" TextAlign="TextAlign.Right" Filterable=false>
+                    <Template Context="data">
+                        <input type="text" class="rz-textbox rz-textbox-grid editable-cell" style="width:100%; height:20px; text-align:right;"
+                               value="@data.CantidadObsequio" @onchange="@(e => data.CantidadObsequio = ParseEntero(e.Value, data.CantidadObsequio))"
+                               onfocus="this.select()" autocomplete="off" inputmode="numeric" data-validate="number" arrowKeyBlocker />
+                    </Template>
+                    <FooterTemplate>
+                        <strong>@(catalogo.Sum(x => x.CantidadObsequio).ToString())</strong>
+                    </FooterTemplate>
+                </RadzenDataGridColumn>
+                <RadzenDataGridColumn Property="@nameof(ProductoOrden.DescuentoTotal)" Title="Descuento" FormatString="{0:N2}%" TextAlign="TextAlign.Right" Width="100px" Filterable=false>
+                    <Template Context="data">
+                        @{ var enOferta = codigosEnOfertas.ContainsKey(data.CodigoProducto); }
+                        <div style="@(enOferta ? "background:yellow;" : "")" title="@(enOferta ? GetTooltipOferta(data.CodigoProducto) : null)">
+                            @if (permisoDescuento)
+                            {
+                                <input type="text" class="rz-textbox rz-textbox-grid editable-cell" style="width:100%; height:20px; text-align:right;"
+                                       value="@data.DescuentoTotal.ToString("0.##")" @onchange="@(e => SetDescuento(data, e.Value))"
+                                       onfocus="this.select()" autocomplete="off" inputmode="decimal" data-validate="number" arrowKeyBlocker />
+                            }
+                            else
+                            {
+                                @data.DescuentoTotal.ToString("N2")
+                            }
+                        </div>
+                    </Template>
+                </RadzenDataGridColumn>
+                <RadzenDataGridColumn Property="@nameof(ProductoOrden.Precio)" Title="Unit." Width="150px" FormatString="${0:N2}" TextAlign="TextAlign.Right" Filterable=false />
+                <RadzenDataGridColumn Property="@nameof(ProductoOrden.PrecioConDescuento)" Title="Unit. c/desc" Width="150px" FormatString="${0:N2}" TextAlign="TextAlign.Right" Filterable=false />
+                <RadzenDataGridColumn Property="@nameof(ProductoOrden.PrecioTotal)" Context="precio" Title="Total" Width="200px" FormatString="${0:N2}" TextAlign="TextAlign.Right" Filterable=false>
+                    <Template>
+                        @if (orden.Presupuesto && orden.Factura)
+                        {
+                            <span>$@((precio.PrecioTotal * 2).ToString("N2"))</span>
+                        }
+                        else if (orden.Presupuesto || orden.Factura)
+                        {
+                            <span>$@precio.PrecioTotal.ToString("N2")</span>
+                        }
+                        else
+                        {
+                            <span>$@((0).ToString("N2"))</span>
+                        }
+                    </Template>
+                    <FooterTemplate>
+                        @if (orden.Presupuesto && orden.Factura)
+                        {
+                            <strong>$@(catalogo.Sum(x => x.PrecioTotal * 2).ToString("N2"))</strong>
+                        }
+                        else if (orden.Presupuesto || orden.Factura)
+                        {
+                            <strong>$@(catalogo.Sum(x => x.PrecioTotal).ToString("N2"))</strong>
+                        }
+                        else
+                        {
+                            <strong>$@((0).ToString("N2"))</strong>
+                        }
+                    </FooterTemplate>
+                </RadzenDataGridColumn>
+            </Columns>
+        </RadzenDataGrid>
+
+        <RadzenStack JustifyContent="JustifyContent.Center" Gap="3rem" Orientation="Orientation.Horizontal" class="rz-mt-2">
+            <RadzenButton ButtonStyle="ButtonStyle.Danger" Icon="cancel" Text="Cancelar" Click="Cancelar" />
+            <RadzenButton ButtonStyle="ButtonStyle.Success" Icon="save" ButtonType="ButtonType.Submit" Text="Guardar" />
+        </RadzenStack>
+    </RadzenTemplateForm>
+}
+else
+{
+    <Loader />
+}
+
+@code {
+    [Parameter] public string CodOrden { get; set; }
+
+    bool modoEdicion => !string.IsNullOrEmpty(CodOrden);
+    bool esPresupuestoOriginal;
+
+    Orden orden = new() { IdEstado = 1 };
+    string entrega;
+    EditContext editContext;
+    CustomValidation customValidation;
+
+    bool showForm, unico, seleccionaVendedor, permisoCondicionVenta, permisoDescuento;
+
+    // SCRUM-171: el catálogo completo se trae en una sola consulta al elegir cliente / lista de precios.
+    // La grilla muestra una Marca/Línea por vez (o el resultado de la búsqueda sobre todo el catálogo),
+    // así nunca se dibujan todas las filas juntas.
+    List<ProductoOrden> catalogo = new();
+    List<ProductoOrden> productosVisibles = new();
+    List<string> lstLineas = new();
+    List<string> lineasCatalogo = new();
+    string lineaSeleccionada;
+    string filtroCodigo, filtroDescripcion;
+    bool soloCargados;
+    RadzenDataGrid<ProductoOrden> refGrid;
+
+    bool BuscaEnTodoElCatalogo => !string.IsNullOrWhiteSpace(filtroCodigo) || !string.IsNullOrWhiteSpace(filtroDescripcion);
+
+    List<Transporte> transportes = new();
+    List<ListaDePrecios> listasDePrecio = new();
+    List<CondicionDeVenta> condicionesDeVenta = new();
+    List<Zonas> zonas = new();
+    List<Cliente> clientes = new();
+    List<Oferta> ofertas = new();
+    List<Oferta> ofertasEspeciales = new();
+    List<SucursalesPorCliente> sucursalesPorClientes = new();
+
+    Dictionary<string, List<Oferta>> codigosEnOfertas = new();
+
+    List<int> ofertasSeleccionadas = new();
+    List<int> ofertasEspecialesSeleccionadas = new();
+
+    protected override async Task OnInitializedAsync()
+    {
+        var permisos = await SeguridadService.GetPermisos("ordenes");
+        if (!permisos.Contains("alta"))
+            NavigationManager.NavigateTo(Variables.ErrorPages.Desautorizado);
+
+        seleccionaVendedor = permisos.Contains("seleccionaVendedor");
+        permisoCondicionVenta = permisos.Contains(Permisos.CondicionVenta);
+        permisoDescuento = permisos.Contains(Permisos.DescuentoManual);
+
+        lstLineas = await ProductosService.GetLineas();
+        clientes = await ClientesService.GetClientes(null, null, null, null);
+        transportes = await OrdenesService.GetTransportes();
+        listasDePrecio = await OrdenesService.GetListasDePrecio();
+        condicionesDeVenta = await OrdenesService.GetCondicionesDeVenta();
+        zonas = await OrdenesService.GetZonas();
+
+        var aux = await OfertasService.GetOfertas(null, null, null, true);
+        ofertas = [.. aux.Where(x => x.Desde < DateTime.Now && x.Hasta > DateTime.Now)];
+
+        if (modoEdicion && !await CargarOrdenExistente())
+            return;
+
+        editContext = new(orden);
+        showForm = true;
+    }
+
+    /// <summary>
+    /// Edición: trae la orden y vuelca su detalle sobre el catálogo del cliente / lista de precios.
+    /// Los renglones guardados conservan su precio y su descuento para que el total no cambie al abrir la orden.
+    /// </summary>
+    async Task<bool> CargarOrdenExistente()
+    {
+        orden = await OrdenesService.GetOrden(CodOrden, true);
+        if (orden == null || orden.IdEstado != 1)
+        {
+            await DialogService.Alert(orden == null ? "No se encontró la orden" : "La orden ya cambió de estado y no puede ser editada");
+            NavigationManager.NavigateTo("ordenes");
+            return false;
+        }
+
+        orden.CodigoOrdenOriginal = orden.CodigoOrden;
+        esPresupuestoOriginal = orden.Presupuesto;
+        orden.Factura = !orden.Presupuesto;
+
+        var tSucursales = ClientesService.GetSucursalesPorCliente(orden.CodCliente).AsTask();
+        var tEspeciales = OfertasService.GetOfertasEspeciales(null, null, null, true, orden.CodCliente).AsTask();
+        var tCatalogo = string.IsNullOrEmpty(orden.CodListaPrecio)
+            ? Task.FromResult(new List<ProductoOrden>())
+            : ProductosService.GetCatalogoOrden(orden.CodListaPrecio, orden.CodCliente).AsTask();
+        await Task.WhenAll(tSucursales, tEspeciales, tCatalogo);
+
+        sucursalesPorClientes = tSucursales.Result;
+        if (sucursalesPorClientes.Count == 0)
+        {
+            unico = true;
+            var cliente = clientes.Find(x => x.CodigoCliente == orden.CodCliente);
+            entrega = $"{cliente?.Domicilio}, {cliente?.Localidad}, {cliente?.CodigoPostal}";
+        }
+        else if (sucursalesPorClientes.Count == 1)
+        {
+            unico = true;
+            entrega = sucursalesPorClientes.First().DireccionCompleta;
+        }
+
+        ofertasEspeciales = [.. tEspeciales.Result.Where(x => x.Desde < DateTime.Now && x.Hasta > DateTime.Now)];
+        ofertasSeleccionadas.AddRange(ofertas.Where(o => orden.Ofertas.Contains(o.IdOferta)).Select(x => x.IdOferta));
+        ofertasEspecialesSeleccionadas.AddRange(ofertasEspeciales.Where(o => orden.Ofertas.Contains(o.IdOferta)).Select(x => x.IdOferta));
+
+        // detalle.Descuento ya tiene "horneada" la oferta de la orden: se deriva el descuento base
+        // para que RecalcularOfertas() la vuelva a aplicar y el total quede idéntico al guardado.
+        var codigosPreseleccionados = ofertas.Concat(ofertasEspeciales)
+            .Where(o => orden.Ofertas.Contains(o.IdOferta))
+            .SelectMany(o => (o.Inclusiones ?? string.Empty)
+                .Split('|', StringSplitOptions.RemoveEmptyEntries)
+                .Select(codigo => new { CodigoProducto = codigo, Oferta = o }))
+            .GroupBy(x => x.CodigoProducto)
+            .ToDictionary(g => g.Key, g => g.Select(x => x.Oferta).ToList());
+
+        var nuevo = tCatalogo.Result ?? new();
+        foreach (var d in orden.Detalle)
+        {
+            var fila = nuevo.FirstOrDefault(x => x.CodigoProducto == d.CodProducto);
+            if (fila == null)
+            {
+                // Producto que ya no está en el catálogo (pasivo, sin familia, etc.): se conserva en la orden
+                fila = new ProductoOrden { IdProducto = d.IdProducto, CodigoProducto = d.CodProducto, Descripcion = d.Descripcion };
+                nuevo.Add(fila);
+            }
+
+            fila.CantidadSeleccionada = d.Cantidad;
+            fila.CantidadProbador = d.CantidadProbador;
+            fila.CantidadObsequio = d.CantidadObsequio;
+            fila.Precio = d.Precio;
+
+            decimal descuentoOferta = codigosPreseleccionados.TryGetValue(d.CodProducto, out var ofertasDelProducto)
+                ? ofertasDelProducto.Max(o => o.Descuento)
+                : 0;
+            fila.DescuentoCliente = descuentoOferta > 0 && descuentoOferta < 100
+                ? 100m - (1m - d.Descuento / 100m) / (1m - descuentoOferta / 100m) * 100m
+                : d.Descuento;
+        }
+
+        // Al abrir una orden se muestra primero lo que ya tiene cargado
+        soloCargados = true;
+        await AplicarCatalogo(nuevo);
+        return true;
+    }
+
+    /// <summary>
+    /// Trae el catálogo completo (orden comercial) con precios de la lista y bonificaciones del cliente.
+    /// Conserva lo ya cargado (cantidades, probadores, obsequios y descuentos manuales) al cambiar
+    /// de cliente o de lista de precios.
+    /// </summary>
+    async Task CargarCatalogo()
+    {
+        if (string.IsNullOrEmpty(orden.CodCliente) || string.IsNullOrEmpty(orden.CodListaPrecio))
+            return;
+
+        RadzenDialogService.OpenBusyWithLoader("Cargando productos...");
+        await AplicarCatalogo(await ProductosService.GetCatalogoOrden(orden.CodListaPrecio, orden.CodCliente));
+        RadzenDialogService.CloseDialog();
+    }
+
+    static bool EstaCargado(ProductoOrden x) => x.CantidadSeleccionada != 0 || x.CantidadProbador != 0 || x.CantidadObsequio != 0;
+
+    async Task AplicarCatalogo(List<ProductoOrden> nuevo)
+    {
+        var cargados = catalogo
+            .Where(x => EstaCargado(x) || x.DescuentoManual != null)
+            .ToDictionary(x => x.CodigoProducto);
+
+        catalogo = nuevo;
+
+        foreach (var p in catalogo)
+        {
+            if (cargados.Remove(p.CodigoProducto, out var previo))
+            {
+                p.CantidadSeleccionada = previo.CantidadSeleccionada;
+                p.CantidadProbador = previo.CantidadProbador;
+                p.CantidadObsequio = previo.CantidadObsequio;
+                p.DescuentoManual = previo.DescuentoManual;
+            }
+        }
+
+        // Lo cargado que no está en el nuevo catálogo (p. ej. vino del Excel o de la orden guardada) no se pierde
+        catalogo.AddRange(cargados.Values.Where(EstaCargado));
+
+        ActualizarLineas();
+        await RecalcularOfertas();
+    }
+
+    /// <summary>Respeta el orden de prc_get_Lineas y deja solo las marcas con productos.</summary>
+    void ActualizarLineas()
+    {
+        var lineasConProductos = catalogo.Select(x => x.Linea).Where(x => !string.IsNullOrEmpty(x)).Distinct().ToHashSet();
+        lineasCatalogo = lstLineas.Where(lineasConProductos.Contains)
+            .Concat(lineasConProductos.Where(x => !lstLineas.Contains(x)))
+            .ToList();
+        if (lineaSeleccionada == null || !lineasCatalogo.Contains(lineaSeleccionada))
+            lineaSeleccionada = lineasCatalogo.FirstOrDefault();
+    }
+
+    async Task AbrirModalExcel()
+    {
+        if (string.IsNullOrEmpty(orden.CodCliente) || string.IsNullOrEmpty(orden.CodListaPrecio))
+        {
+            NotificationService.Notify(NotificationSeverity.Info, "Debe seleccionar un cliente y una lista de precios");
+            return;
+        }
+
+        await DialogService.OpenAsync<SubirArchivoExcelModal>(
+            "Cargar productos desde Excel",
+            new()
+            {
+                { "CodCliente", orden.CodCliente },
+                { "CodListaPrecio", orden.CodListaPrecio },
+                { "OfertasSeleccionadas", ofertasSeleccionadas.Any() ? string.Join(",", ofertasSeleccionadas) : null },
+                { "Callback", EventCallback.Factory.Create<List<ProductoArchivo>>(this, CargarProductosExcel) }
+            },
+            new()
+            {
+                Width = "fit-content",
+                Height = "fit-content",
+                Style = "max-width:70vw;",
+                ShowClose = true,
+                CloseDialogOnEsc = true,
+                CloseDialogOnOverlayClick = false
+            });
+    }
+
+    /// <summary>
+    /// Vuelca el archivo sobre la grilla: los productos del Excel toman las cantidades del archivo.
+    /// Si ya había productos cargados se pregunta si se reemplazan o se conservan.
+    /// </summary>
+    async Task CargarProductosExcel(List<ProductoArchivo> productos)
+    {
+        DialogService.Close();
+        if (productos == null || !productos.Any()) return;
+
+        if (catalogo.Any(EstaCargado))
+        {
+            var reemplazar = await DialogService.Confirm(
+                "Ya hay productos cargados en la orden. ¿Desea quitarlos y dejar solo los del archivo? (No: se conservan y se actualizan los productos del archivo)",
+                MensajesHelper.Title,
+                new() { OkButtonText = "Sí, reemplazar", CancelButtonText = "No, conservar", ShowClose = false });
+
+            if (reemplazar == true)
+            {
+                foreach (var p in catalogo)
+                {
+                    p.CantidadSeleccionada = p.CantidadProbador = p.CantidadObsequio = 0;
+                    p.DescuentoManual = null;
+                }
+            }
+        }
+
+        // El servidor ya incluye los complementos: entran bonificados
+        var codigosComplemento = productos
+            .Where(p => !string.IsNullOrEmpty(p.CodComplemento))
+            .Select(p => p.CodComplemento)
+            .ToHashSet();
+
+        foreach (var p in productos)
+        {
+            var fila = catalogo.FirstOrDefault(x => x.CodigoProducto == p.CodigoProducto);
+            if (fila == null)
+            {
+                fila = new ProductoOrden
+                {
+                    IdProducto = p.IdProducto,
+                    CodigoProducto = p.CodigoProducto,
+                    Descripcion = p.Descripcion,
+                    Linea = p.Linea,
+                    Precio = p.Precio,
+                    Pasivo = p.Pasivo,
+                    CodComplemento = p.CodComplemento
+                };
+                catalogo.Add(fila);
+            }
+
+            fila.CantidadSeleccionada = p.CantidadSeleccionada;
+            fila.CantidadProbador = p.CantidadProbador;
+            fila.CantidadObsequio = p.CantidadObsequio;
+            fila.DescuentoCliente = p.DescuentoCliente;
+            if (codigosComplemento.Contains(p.CodigoProducto))
+                fila.DescuentoTotal = DescuentosHelper.Complemento;
+        }
+
+        // Si se conservó lo cargado, el complemento suma también a los principales que no venían en el archivo
+        foreach (var principal in productos.Where(p => !string.IsNullOrEmpty(p.CodComplemento)))
+            ActualizarComplemento(catalogo.First(x => x.CodigoProducto == principal.CodigoProducto));
+
+        ActualizarLineas();
+        soloCargados = true;
+        await RecalcularOfertas();
+        NotificationService.Notify(NotificationSeverity.Success, $"Se cargaron {productos.Count} productos desde el archivo");
+    }
+
+    /// <summary>Espera a que se deje de tipear (250 ms) para no redibujar la grilla en cada tecla.</summary>
+    async Task OnFiltroChanged(string valor, bool esCodigo)
+    {
+        if (esCodigo) filtroCodigo = valor;
+        else filtroDescripcion = valor;
+
+        // Mientras se tipea no se redibuja: Blazor renderiza en cada evento y eso es lo que hace lenta la búsqueda
+        pausarRender = true;
+        filtroCts?.Cancel();
+        filtroCts = new CancellationTokenSource();
+        try
+        {
+            await Task.Delay(250, filtroCts.Token);
+        }
+        catch (TaskCanceledException) { return; }
+
+        pausarRender = false;
+        FiltrarGrilla();
+    }
+
+    bool pausarRender;
+    protected override bool ShouldRender() => !pausarRender;
+
+    /// <summary>
+    /// Con texto en CÓD. o DESCRIPCIÓN busca en todo el catálogo; si no, muestra la Marca/Línea seleccionada.
+    /// "Ver solo productos cargados" muestra lo cargado de todas las marcas.
+    /// </summary>
+    void FiltrarGrilla()
+    {
+        IEnumerable<ProductoOrden> q = catalogo;
+
+        if (soloCargados)
+            q = q.Where(x => x.CantidadSeleccionada != 0 || x.CantidadProbador != 0 || x.CantidadObsequio != 0);
+        else if (!BuscaEnTodoElCatalogo)
+            q = q.Where(x => x.Linea == lineaSeleccionada);
+
+        if (!string.IsNullOrWhiteSpace(filtroCodigo))
+            q = q.Where(x => x.CodigoProducto.Contains(filtroCodigo.Trim(), StringComparison.OrdinalIgnoreCase));
+        if (!string.IsNullOrWhiteSpace(filtroDescripcion))
+            q = q.Where(x => (x.Descripcion ?? "").Contains(filtroDescripcion.Trim(), StringComparison.OrdinalIgnoreCase));
+
+        productosVisibles = q.ToList();
+    }
+
+    async Task AsignarVariables()
+    {
+        RadzenDialogService.OpenBusyWithLoader("Cargando...");
+        var index = clientes.FindIndex(x => x.CodigoCliente == orden.CodCliente);
+        orden.CodListaPrecio = clientes[index].CodListaPrecioDefault!;
+
+        // Sucursales, ofertas especiales y catálogo se piden en paralelo
+        var tSucursales = ClientesService.GetSucursalesPorCliente(orden.CodCliente).AsTask();
+        var tEspeciales = OfertasService.GetOfertasEspeciales(null, null, null, true, orden.CodCliente).AsTask();
+        var tCatalogo = string.IsNullOrEmpty(orden.CodListaPrecio)
+            ? Task.FromResult(new List<ProductoOrden>())
+            : ProductosService.GetCatalogoOrden(orden.CodListaPrecio, orden.CodCliente).AsTask();
+        await Task.WhenAll(tSucursales, tEspeciales, tCatalogo);
+
+        sucursalesPorClientes = tSucursales.Result;
+        orden.CondicionVenta = clientes[index].CondVentaDefault;
+        orden.Zona = clientes[index].ZonaDefault;
+        editContext.NotifyFieldChanged(editContext.Field(nameof(Orden.Cliente)));
+        editContext.NotifyFieldChanged(editContext.Field(nameof(Orden.CondicionVenta)));
+        editContext.NotifyFieldChanged(editContext.Field(nameof(Orden.CodListaPrecio)));
+        editContext.NotifyFieldChanged(editContext.Field(nameof(Orden.Zona)));
+        orden.Entrega = null;
+
+        if (sucursalesPorClientes.Count() == 0)
+        {
+            unico = true;
+            var cliente = clientes.Find(x => x.CodigoCliente == orden.CodCliente);
+            entrega = $"{cliente.Domicilio}, {cliente.Localidad}, {cliente.CodigoPostal}";
+            orden.Entrega = entrega;
+        }
+        else if (sucursalesPorClientes.Count() == 1)
+        {
+            unico = true;
+            entrega = sucursalesPorClientes.First().DireccionCompleta;
+            orden.Entrega = entrega;
+        }
+        else
+        {
+            unico = false;
+        }
+
+        // Las ofertas especiales dependen del cliente
+        if (orden.Ofertas.Any())
+        {
+            var idsEspecialesPrevias = ofertasEspeciales.Select(o => o.IdOferta).ToList();
+            orden.Ofertas.RemoveAll(x => idsEspecialesPrevias.Contains(x));
+        }
+        ofertasEspecialesSeleccionadas.Clear();
+        ofertasEspeciales = [.. tEspeciales.Result.Where(x => x.Desde < DateTime.Now && x.Hasta > DateTime.Now)];
+
+        if (!string.IsNullOrEmpty(orden.CodListaPrecio))
+            await AplicarCatalogo(tCatalogo.Result);
+        else
+            await RecalcularOfertas();
+
+        RadzenDialogService.CloseDialog();
+    }
+
+    Oferta GetOfertaConMayorDescuento(string codigoProducto)
+    {
+        codigosEnOfertas.TryGetValue(codigoProducto, out var ofertasDondeSeEncuentra);
+        return ofertasDondeSeEncuentra?.OrderByDescending(o => o.Descuento).FirstOrDefault();
+    }
+
+    string GetTooltipOferta(string codigoProducto)
+    {
+        if (!codigosEnOfertas.TryGetValue(codigoProducto, out var lista) || lista == null || !lista.Any())
+            return string.Empty;
+        return string.Join(" / ", lista.OrderByDescending(x => x.Descuento)
+            .Select(x => $"{x.Nombre} ({x.Descuento.ToString("N1")}%{(string.IsNullOrEmpty(x.CodCliente) ? "" : " - especial")})"));
+    }
+
+    async Task RecalcularOfertas()
+    {
+        var idsComunesActuales = ofertas.Select(o => o.IdOferta).ToList();
+        var idsEspecialesActuales = ofertasEspeciales.Select(o => o.IdOferta).ToList();
+
+        orden.Ofertas.Clear();
+        if (ofertasSeleccionadas != null)
+            orden.Ofertas.AddRange(ofertasSeleccionadas.Where(id => idsComunesActuales.Contains(id)));
+        if (ofertasEspecialesSeleccionadas != null)
+            orden.Ofertas.AddRange(ofertasEspecialesSeleccionadas.Where(id => idsEspecialesActuales.Contains(id) && !orden.Ofertas.Contains(id)));
+
+        if (orden.Ofertas.Any())
+        {
+            codigosEnOfertas = ofertas.Concat(ofertasEspeciales)
+                .Where(o => orden.Ofertas.Contains(o.IdOferta))
+                .SelectMany(o => (o.Inclusiones ?? string.Empty)
+                    .Split('|', StringSplitOptions.RemoveEmptyEntries)
+                    .Select(codigo => new { CodigoProducto = codigo, Oferta = o }))
+                .GroupBy(x => x.CodigoProducto)
+                .ToDictionary(g => g.Key, g => g.Select(x => x.Oferta).ToList());
+        }
+        else
+            codigosEnOfertas = new();
+
+        foreach (var product in catalogo)
+            product.DescuentoOferta = GetOfertaConMayorDescuento(product.CodigoProducto)?.Descuento ?? 0;
+
+        FiltrarGrilla();
+        if (refGrid != null)
+            await refGrid.Reload();
+    }
+
+    // Las celdas son <input> comunes (no componentes): con cientos de filas, un componente por celda
+    // hacía que cada cambio redibujara la grilla en segundos. La navegación con flechas va por JS.
+    static int ParseEntero(object valor, int actual)
+    {
+        var s = valor?.ToString()?.Trim();
+        if (string.IsNullOrEmpty(s)) return 0;
+        return int.TryParse(s, out var n) ? n : actual;
+    }
+
+    static decimal? ParseDecimal(object valor)
+    {
+        var s = valor?.ToString()?.Trim();
+        if (string.IsNullOrEmpty(s)) return 0;
+        var sep = System.Globalization.CultureInfo.CurrentCulture.NumberFormat.NumberDecimalSeparator;
+        s = s.Replace(".", sep).Replace(",", sep);
+        return decimal.TryParse(s, System.Globalization.NumberStyles.Number, System.Globalization.CultureInfo.CurrentCulture, out var d) ? d : null;
+    }
+
+    void SetCantidad(ProductoOrden producto, object valor)
+    {
+        producto.CantidadSeleccionada = ParseEntero(valor, producto.CantidadSeleccionada);
+        ActualizarComplemento(producto);
+    }
+
+    void SetDescuento(ProductoOrden producto, object valor)
+    {
+        var d = ParseDecimal(valor);
+        if (d != null)
+            producto.DescuentoTotal = Math.Round(Math.Min(100, Math.Max(0, d.Value)), 2);
+    }
+
+    CancellationTokenSource filtroCts;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (showForm && !navegacionRegistrada)
+        {
+            try
+            {
+                await JSRuntime.InvokeVoidAsync("gridNavegacionTeclado", "skus");
+                navegacionRegistrada = true;
+            }
+            catch (JSException) { /* jsRadzen.js todavía no cargó: se reintenta en el próximo render */ }
+        }
+    }
+    bool navegacionRegistrada;
+
+    /// <summary>
+    /// El complemento acompaña a sus productos principales: su cantidad es la suma de las
+    /// cantidades de los principales que lo usan y entra bonificado (igual que en la carga por Excel).
+    /// </summary>
+    private void ActualizarComplemento(ProductoOrden producto)
+    {
+        if (string.IsNullOrEmpty(producto.CodComplemento)) return;
+
+        var complemento = catalogo.FirstOrDefault(x => x.CodigoProducto == producto.CodComplemento);
+        if (complemento == null) return;
+
+        complemento.CantidadSeleccionada = catalogo
+            .Where(x => x.CodComplemento == complemento.CodigoProducto)
+            .Sum(x => x.CantidadSeleccionada);
+
+        if (complemento.CantidadSeleccionada > 0)
+            complemento.DescuentoTotal = DescuentosHelper.Complemento;
+        else
+            complemento.DescuentoManual = null;
+    }
+
+    bool Validar()
+    {
+        bool error = false;
+
+        if (!orden.Factura && !orden.Presupuesto)
+        {
+            NotificationService.Notify(NotificationSeverity.Info, "Debe ingresar al menos 1 tipo de pedido");
+            error = true;
+        }
+
+        if (catalogo.Any(x => x.CantidadSeleccionada < 0 || x.CantidadProbador < 0 || x.CantidadObsequio < 0))
+        {
+            NotificationService.Notify(NotificationSeverity.Info, "Hay productos con cantidad negativa");
+            error = true;
+        }
+
+        if (!error)
+        {
+            // Solo se envían los renglones con algo cargado, no el catálogo completo
+            var cargados = catalogo.Where(x => x.CantidadSeleccionada > 0 || x.CantidadProbador > 0 || x.CantidadObsequio > 0).ToList();
+
+            orden.Detalle!.Clear();
+            foreach (var product in cargados)
+            {
+                orden.Detalle.Add(new OrdenDetalle()
+                {
+                    Cantidad = product.CantidadSeleccionada,
+                    CantidadProbador = product.CantidadProbador,
+                    CantidadObsequio = product.CantidadObsequio,
+                    TieneObsequio = product.CantidadObsequio > 0,
+                    CodProducto = product.CodigoProducto,
+                    Descuento = product.DescuentoTotal,
+                    Probador = product.CantidadProbador > 0,
+                    Precio = product.Precio,
+                });
+            }
+
+            if (!orden.Detalle.Any())
+            {
+                NotificationService.Notify(NotificationSeverity.Info, "Debe ingresar al menos 1 producto");
+                error = true;
+            }
+            else
+            {
+                var lineas = cargados.Select(x => x.Linea).Where(x => !string.IsNullOrEmpty(x)).Distinct().ToList();
+                // En edición, si los productos no traen línea (fuera del catálogo) se mantiene la de la orden
+                if (lineas.Any())
+                    orden.Linea = string.Join(",", lineas);
+            }
+        }
+
+        return !error;
+    }
+
+    async Task Guardar()
+    {
+        if (Validar())
+        {
+            if (seleccionaVendedor)
+            {
+                orden.Usuario = await DialogService.OpenAsync<SeleccionVendedor>("Seleccionar vendedor", new() { { "Confirma", false } }, new()
+                {
+                    CloseDialogOnEsc = false,
+                    ShowClose = false,
+                    CloseDialogOnOverlayClick = false,
+                    Style = "max-height:90vh; max-width:60vw;",
+                    Height = "fit-content",
+                    Width = "fit-content"
+                });
+                if (orden.Usuario == null) return;
+            }
+
+            var montoAprox = orden.Detalle.Sum(x => x.Precio * x.Cantidad * (1 - x.Descuento / 100)).ToString("N2");
+            if (await DialogService.Confirm(MensajesHelper.Confirm("confirmar", $"el pedido por un monto aproximado de ${montoAprox}"), MensajesHelper.Title, new() { OkButtonText = "Sí", CancelButtonText = "No" }) == true)
+            {
+                RadzenDialogService.OpenBusyWithLoader("Guardando...");
+                var result = modoEdicion
+                    ? await OrdenesService.PutPedido(orden)
+                    : await OrdenesService.PostPedido(orden);
+                RadzenDialogService.CloseDialog();
+                if (result.IsOk)
+                {
+                    NotificationService.Notify(NotificationSeverity.Success, MensajesHelper.SaveSuccess());
+                    NavigationManager.NavigateTo("ordenes");
+                }
+                else
+                    NotificationService.Notify(NotificationSeverity.Error, MensajesHelper.ErrorSummary500, MensajesHelper.ErrorDetail500);
+            }
+        }
+    }
+
+    // Edición: no se puede pasar a F / P si ya existe la orden "hermana" de ese tipo
+    private async Task ChequearFactura()
+    {
+        if (!modoEdicion || !orden.Factura || orden.Factura != esPresupuestoOriginal) return;
+
+        if (await OrdenesService.GetOrden($"F{orden.CodigoOrdenOriginal.Substring(1)}", false) != null)
+        {
+            NotificationService.Notify(NotificationSeverity.Error, "Ya existe una orden del tipo factura");
+            orden.Factura = false;
+            orden.Presupuesto = true;
+        }
+    }
+
+    private async Task ChequearPresupuesto()
+    {
+        if (!modoEdicion || !orden.Presupuesto || orden.Presupuesto != !esPresupuestoOriginal) return;
+
+        if (await OrdenesService.GetOrden($"X{orden.CodigoOrdenOriginal.Substring(1)}", false) != null)
+        {
+            NotificationService.Notify(NotificationSeverity.Error, "Ya existe una orden del tipo presupuesto");
+            orden.Factura = true;
+            orden.Presupuesto = false;
+        }
+    }
+
+    private async Task Cancelar()
+    {
+        if (!editContext.IsModified() || await DialogService.Confirm(MensajesHelper.Cancel(), MensajesHelper.Title, new() { OkButtonText = "Sí", CancelButtonText = "No" }) == true)
+            NavigationManager.NavigateTo("ordenes");
+    }
+}

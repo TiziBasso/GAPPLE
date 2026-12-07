@@ -103,6 +103,48 @@ namespace GAPPLE.Server.Controllers
             return productos;
         }
 
+        /// <summary>
+        /// SCRUM-171: catálogo completo para la carga manual de órdenes (una sola consulta),
+        /// en orden comercial, con precio de la lista y la bonificación del cliente.
+        /// </summary>
+        [HttpGet("catalogoorden")]
+        public IActionResult GetCatalogoOrden(string codListaPrecio, string? codCliente)
+        {
+            try
+            {
+                Dictionary<string, decimal> bonificaciones = new();
+                if (!string.IsNullOrEmpty(codCliente))
+                {
+                    ClientesController cC = new(Configuration);
+                    foreach (var a in cC.GetArticulosPorCliente(codCliente))
+                        bonificaciones[a.CodProducto] = a.Descuento;
+                }
+
+                DA_Producto daP = new(Configuration.GetConnectionString("DefaultConnection"));
+                List<ProductoOrden> productos = new();
+                using DataTable dt = daP.GetProductosCatalogoOrden(codListaPrecio);
+                foreach (DataRow row in dt.Rows)
+                {
+                    ProductoOrden p = new()
+                    {
+                        IdProducto = Convert.ToInt32(row["IdProducto"]),
+                        CodigoProducto = row["CodigoProducto"].ToString()!,
+                        Descripcion = row["Descripcion"].ToString()!,
+                        Linea = row["Linea"].ToString()!,
+                    };
+                    if (row["CodigoComplemento"] != DBNull.Value) p.CodComplemento = row["CodigoComplemento"].ToString();
+                    if (row["Precio"] != DBNull.Value) p.Precio = Convert.ToDecimal(row["Precio"]);
+                    if (bonificaciones.TryGetValue(p.CodigoProducto, out var bonif)) p.DescuentoCliente = bonif;
+                    productos.Add(p);
+                }
+                return Ok(productos);
+            }
+            catch (Exception ex)
+            {
+                return StatusCode(500, ex.Message);
+            }
+        }
+
         [HttpGet("complementos")]
         public List<ProductosComplementos> GetProductosComplementos()
         {
