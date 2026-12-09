@@ -17,7 +17,7 @@
 @if (showPage)
 {
     <RadzenTemplateForm Data="comprobante" TItem="ComprobanteCabecera" Submit="Guardar" EditContext="editContext"
-                        Style="display: grid;grid-template-rows: auto auto auto 1fr auto;height: calc(100vh - 83px); gap:10px;">
+                        Style=@($"display: grid;grid-template-rows: {(tipoOperacion == TipoOperacionEnum.Edicion ? "auto auto auto 1fr auto" : "auto auto 1fr auto")};height: calc(100vh - 83px); gap:10px;")>
         <DataAnnotationsValidator />
         <CustomValidation @ref="customValidation" />
 
