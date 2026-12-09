@@ -20,11 +20,11 @@
 
 @if (showForm)
 {
-    <RadzenTemplateForm Data="orden" TItem="Orden" Submit="Guardar" EditContext="editContext" Style="display: grid;grid-template-rows: auto auto 1fr auto;height: calc(100vh - 83px);">
+    <RadzenTemplateForm Data="orden" TItem="Orden" Submit="Guardar" InvalidSubmit="GuardarFormularioInvalido" EditContext="editContext" Style="display: grid;grid-template-rows: auto auto 1fr auto;height: calc(100vh - 83px);">
         <DataAnnotationsValidator />
         <CustomValidation @ref="customValidation" />
 
-        <RadzenFieldset AllowCollapse="true" Text="@($"Orden cabecera" + orden != null && orden.CodCliente != null ? clientes.Find(x => x.CodigoCliente == orden.CodCliente)!.RazonSocial : "Seleccionar cliente")">
+        <RadzenFieldset AllowCollapse="true" Text="@(orden.CodCliente != null ? clientes.Find(x => x.CodigoCliente == orden.CodCliente)?.RazonSocial ?? orden.Cliente ?? orden.CodCliente : "Seleccionar cliente")">
             <RadzenRow Style="margin-top:10px;">
                 <RadzenColumn Size="4">
                     <RadzenStack Orientation="Orientation.Vertical" Gap="0">
@@ -467,6 +467,9 @@ else
             unico = true;
             entrega = sucursalesPorClientes.First().DireccionCompleta;
         }
+        // Con una sola dirección el campo está deshabilitado: si la orden no la tenía guardada, no se podría completar
+        if (unico && string.IsNullOrEmpty(orden.Entrega))
+            orden.Entrega = entrega;
 
         ofertasEspeciales = [.. tEspeciales.Result.Where(x => x.Desde < DateTime.Now && x.Hasta > DateTime.Now)];
         ofertasSeleccionadas.AddRange(ofertas.Where(o => orden.Ofertas.Contains(o.IdOferta)).Select(x => x.IdOferta));
@@ -482,6 +485,8 @@ else
             .GroupBy(x => x.CodigoProducto)
             .ToDictionary(g => g.Key, g => g.Select(x => x.Oferta).ToList());
 
+        if (tCatalogo.Result == null)
+            NotificarErrorCatalogo();
         var nuevo = tCatalogo.Result ?? new();
         foreach (var d in orden.Detalle)
         {
@@ -523,14 +528,35 @@ else
             return;
 
         RadzenDialogService.OpenBusyWithLoader("Cargando productos...");
-        await AplicarCatalogo(await ProductosService.GetCatalogoOrden(orden.CodListaPrecio, orden.CodCliente));
-        RadzenDialogService.CloseDialog();
+        try
+        {
+            await AplicarCatalogo(await ProductosService.GetCatalogoOrden(orden.CodListaPrecio, orden.CodCliente));
+        }
+        catch (Exception)
+        {
+            NotificarErrorCatalogo();
+        }
+        finally
+        {
+            // Sin esto, un corte de red dejaba el loader abierto y la pantalla bloqueada
+            RadzenDialogService.CloseDialog();
+        }
     }
 
     static bool EstaCargado(ProductoOrden x) => x.CantidadSeleccionada != 0 || x.CantidadProbador != 0 || x.CantidadObsequio != 0;
 
+    void NotificarErrorCatalogo() =>
+        NotificationService.Notify(NotificationSeverity.Error, "No se pudo cargar el catálogo de productos. Intente nuevamente o avise a sistemas.");
+
     async Task AplicarCatalogo(List<ProductoOrden> nuevo)
     {
+        // El servicio devuelve null si el servidor falló: se conserva lo que ya estaba cargado
+        if (nuevo == null)
+        {
+            NotificarErrorCatalogo();
+            return;
+        }
+
         var cargados = catalogo
             .Where(x => EstaCargado(x) || x.DescuentoManual != null)
             .ToDictionary(x => x.CodigoProducto);
@@ -709,6 +735,23 @@ else
     async Task AsignarVariables()
     {
         RadzenDialogService.OpenBusyWithLoader("Cargando...");
+        try
+        {
+            await AsignarVariablesCliente();
+        }
+        catch (Exception)
+        {
+            NotificationService.Notify(NotificationSeverity.Error, "No se pudieron cargar los datos del cliente. Intente nuevamente.");
+        }
+        finally
+        {
+            // Sin esto, un corte de red dejaba el loader abierto y la pantalla bloqueada
+            RadzenDialogService.CloseDialog();
+        }
+    }
+
+    async Task AsignarVariablesCliente()
+    {
         var index = clientes.FindIndex(x => x.CodigoCliente == orden.CodCliente);
         orden.CodListaPrecio = clientes[index].CodListaPrecioDefault!;
 
@@ -760,8 +803,6 @@ else
             await AplicarCatalogo(tCatalogo.Result);
         else
             await RecalcularOfertas();
-
-        RadzenDialogService.CloseDialog();
     }
 
     Oferta GetOfertaConMayorDescuento(string codigoProducto)
@@ -921,15 +962,50 @@ else
                 error = true;
             }
             else
-            {
-                var lineas = cargados.Select(x => x.Linea).Where(x => !string.IsNullOrEmpty(x)).Distinct().ToList();
-                // En edición, si los productos no traen línea (fuera del catálogo) se mantiene la de la orden
-                if (lineas.Any())
-                    orden.Linea = string.Join(",", lineas);
-            }
+                ActualizarLineaOrden();
         }
 
         return !error;
+    }
+
+    /// <summary>
+    /// orden.Linea ([Required]) sale de las marcas de los productos cargados. En edición, si los
+    /// productos no traen línea (fuera del catálogo) se mantiene la de la orden.
+    /// </summary>
+    void ActualizarLineaOrden()
+    {
+        var lineas = catalogo
+            .Where(x => x.CantidadSeleccionada > 0 || x.CantidadProbador > 0 || x.CantidadObsequio > 0)
+            .Select(x => x.Linea).Where(x => !string.IsNullOrEmpty(x)).Distinct().ToList();
+        if (lineas.Any())
+            orden.Linea = string.Join(",", lineas);
+    }
+
+    /// <summary>
+    /// Ya no hay un selector de Marca que complete orden.Linea, así que en una orden nueva el formulario
+    /// llega inválido solo por eso y Radzen no dispara Submit: el botón Guardar no hacía nada.
+    /// Se completa la línea y se vuelve a validar; si ahora es válido se guarda.
+    /// </summary>
+    async Task GuardarFormularioInvalido(FormInvalidSubmitEventArgs args)
+    {
+        ActualizarLineaOrden();
+        if (editContext.Validate())
+        {
+            await Guardar();
+            return;
+        }
+
+        // Algunos campos obligatorios no tienen mensaje en pantalla (Línea, o Entrega cuando el cliente
+        // tiene una sola dirección): se avisa siempre qué falta para que Guardar nunca quede "mudo".
+        var faltantes = editContext.GetValidationMessages().Distinct().ToList();
+        if (string.IsNullOrEmpty(orden.Linea))
+            faltantes.Remove("Debe ingresar una linea");
+        if (string.IsNullOrEmpty(orden.Linea) && !catalogo.Any(EstaCargado))
+            faltantes.Insert(0, "Debe ingresar al menos 1 producto");
+        else if (string.IsNullOrEmpty(orden.Linea))
+            faltantes.Insert(0, "Los productos cargados no tienen Marca / Línea");
+
+        NotificationService.Notify(NotificationSeverity.Warning, "No se puede guardar la orden", string.Join(" · ", faltantes), 8000);
     }
 
     async Task Guardar()

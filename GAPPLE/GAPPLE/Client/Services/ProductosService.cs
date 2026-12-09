@@ -135,12 +135,16 @@ namespace GAPPLE.Client.Services
                 return null;
         }
 
-        /// <summary>SCRUM-171: catálogo completo (orden comercial) con precio y bonificación del cliente.</summary>
+        /// <summary>
+        /// SCRUM-171: catálogo completo (orden comercial) con precio y bonificación del cliente.
+        /// Devuelve null si el servidor falla (p. ej. falta prc_get_ProductosCatalogoOrden en la base),
+        /// para que la pantalla lo informe en vez de mostrar un catálogo vacío.
+        /// </summary>
         public async ValueTask<List<ProductoOrden>> GetCatalogoOrden(string codListaPrecio, string codCliente)
         {
             var response = await HttpClient.GetAsync($"{REQUEST_URI_BASE}/catalogoorden?codListaPrecio={WebUtility.UrlEncode(codListaPrecio)}&codCliente={WebUtility.UrlEncode(codCliente)}");
             if (response.StatusCode != HttpStatusCode.OK)
-                return new();
+                return null;
 
             var productos = await response.Content.ReadFromJsonAsync<List<ProductoOrden>>() ?? new();
             // El JSON trae DescuentoTotal y su setter lo guarda como DescuentoManual: sin esto la
