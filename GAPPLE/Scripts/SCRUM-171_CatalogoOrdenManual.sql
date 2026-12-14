@@ -1,7 +1,11 @@
 -- SCRUM-171: Carga manual de Órdenes en formato grilla.
 -- Devuelve en UNA sola consulta el catálogo completo de SKUs activos que se pueden cargar
 -- en una orden manual (mismas líneas que prc_get_Lineas), con precio de la lista indicada,
--- en el orden comercial (Productos.Orden). El filtro por Marca/Línea se hace en el cliente.
+-- en el orden comercial. El filtro por Marca/Línea se hace en el cliente.
+-- Orden: DOROTHY GRAY primero, después cada marca alfabéticamente y dentro de ella Productos.Orden
+-- (se numera por marca: ordenar solo por Orden mezclaba las marcas). La orden se guarda en este
+-- orden (NLinea) y así sale en la impresión desde Órdenes, que lee por NLinea (prc_get_PedidosDetalle).
+-- Es el mismo criterio que prc_get_PedidosDetalleExpedicion, con Orden en vez de OrdenDeposito.
 -- Una fila por SKU: ROW_NUMBER / TOP 1 evitan duplicados por clasificaciones,
 -- complementos o precios cargados más de una vez.
 -- La familia se resuelve en una sola pasada (CTE con ROW_NUMBER): ProductosPorClasificacion no tiene
@@ -34,6 +38,9 @@ BEGIN
     WHERE p.Pasivo = 0
       AND p.Linea IN (SELECT Descripcion FROM ClasificacionesV2
                       WHERE CodigoTangoPadre = 1 AND Descripcion NOT IN ('FADELCOS', 'COMPRAS'))
-    ORDER BY p.Orden, p.CodigoProducto;
+    ORDER BY CASE WHEN p.Linea = 'DOROTHY GRAY' THEN 0 ELSE 1 END,
+             p.Linea,
+             p.Orden,
+             p.CodigoProducto;
 END
 GO

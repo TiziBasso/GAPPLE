@@ -6,6 +6,8 @@ namespace GAPPLE.Shared.Model
         public string CodigoProducto { get; set; }
         public string Descripcion { get; set; }
         public string Linea { get; set; }
+        /// <summary>Orden comercial del maestro de productos (Productos.Orden). Null si no se conoce.</summary>
+        public int? Orden { get; set; }
         public int CantidadProbador { get; set; }
         public int CantidadObsequio { get; set; }
         public int CantidadSeleccionada { get; set; }
