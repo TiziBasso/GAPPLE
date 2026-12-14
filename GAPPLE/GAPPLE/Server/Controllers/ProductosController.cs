@@ -132,6 +132,7 @@ namespace GAPPLE.Server.Controllers
                         Descripcion = row["Descripcion"].ToString()!,
                         Linea = row["Linea"].ToString()!,
                     };
+                    if (row["Orden"] != DBNull.Value) p.Orden = Convert.ToInt32(row["Orden"]);
                     if (row["CodigoComplemento"] != DBNull.Value) p.CodComplemento = row["CodigoComplemento"].ToString();
                     if (row["Precio"] != DBNull.Value) p.Precio = Convert.ToDecimal(row["Precio"]);
                     if (bonificaciones.TryGetValue(p.CodigoProducto, out var bonif)) p.DescuentoCliente = bonif;
@@ -445,6 +446,7 @@ namespace GAPPLE.Server.Controllers
                         Pasivo = bool.Parse(row["Pasivo"].ToString()),
                     };
                     if (row["Linea"] != DBNull.Value) producto.Linea = row["Linea"].ToString()!;
+                    if (row["Orden"] != DBNull.Value) producto.Orden = Convert.ToInt32(row["Orden"]);
 
                     if (!string.IsNullOrEmpty(codListaPrecio))
                     {

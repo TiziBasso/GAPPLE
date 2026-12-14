@@ -937,8 +937,17 @@ else
 
         if (!error)
         {
-            // Solo se envían los renglones con algo cargado, no el catálogo completo
-            var cargados = catalogo.Where(x => x.CantidadSeleccionada > 0 || x.CantidadProbador > 0 || x.CantidadObsequio > 0).ToList();
+            // Solo se envían los renglones con algo cargado, no el catálogo completo.
+            // Se guardan (NLinea) en el orden del catálogo, que es el de la impresión desde Órdenes:
+            // DOROTHY GRAY primero, marca y Productos.Orden (prc_get_ProductosCatalogoOrden).
+            // Lo que no vino en el catálogo (del Excel o de la orden guardada) no tiene Orden y va al final de su marca.
+            var cargados = catalogo
+                .Where(x => x.CantidadSeleccionada > 0 || x.CantidadProbador > 0 || x.CantidadObsequio > 0)
+                .OrderBy(x => string.IsNullOrEmpty(x.Linea) ? 2 : x.Linea == "DOROTHY GRAY" ? 0 : 1)
+                .ThenBy(x => x.Linea, StringComparer.CurrentCultureIgnoreCase)
+                .ThenBy(x => x.Orden ?? int.MaxValue)
+                .ThenBy(x => x.CodigoProducto, StringComparer.CurrentCultureIgnoreCase)
+                .ToList();
 
             orden.Detalle!.Clear();
             foreach (var product in cargados)
