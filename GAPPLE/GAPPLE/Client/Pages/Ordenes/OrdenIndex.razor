@@ -368,7 +368,7 @@ else
         idUsuario = auth.User.FindFirst("IdUsuario").Value;
         var savedSettings = await Helpers.Functions.ObtenerObjeto(BackupService, "operacionesWeb", idUsuario);
         if (!string.IsNullOrEmpty(savedSettings))
-            _settings = JsonConvert.DeserializeObject<DataGridSettings>(savedSettings);
+            _settings = SinFiltros(JsonConvert.DeserializeObject<DataGridSettings>(savedSettings));
         //Parametros de consulta
         showPage = true;
     }
@@ -392,7 +392,25 @@ else
 
     private async Task SettingsChange()
     {
-        await Helpers.Functions.GuardarObjeto(BackupService, "operacionesWeb", Settings, idUsuario);
+        // Se guarda una copia: el objeto Settings es el que usa la grilla y no se debe modificar
+        var copia = SinFiltros(JsonConvert.DeserializeObject<DataGridSettings>(JsonConvert.SerializeObject(Settings)));
+        await Helpers.Functions.GuardarObjeto(BackupService, "operacionesWeb", copia, idUsuario);
+    }
+
+    /// <summary>
+    /// Quita los valores de filtro de columna de los settings guardados (se conservan visibilidad, ancho, orden y sort).
+    /// Si se restauran, la grilla queda filtrada mientras los FilterTemplate (ligados a campos que arrancan en null)
+    /// se ven vacíos: el filtro queda oculto, no se puede limpiar y la grilla no muestra órdenes.
+    /// </summary>
+    static DataGridSettings SinFiltros(DataGridSettings settings)
+    {
+        if (settings?.Columns != null)
+            foreach (var columna in settings.Columns)
+            {
+                columna.FilterValue = null;
+                columna.SecondFilterValue = null;
+            }
+        return settings;
     }
 
     private async Task FillOrdenes()
