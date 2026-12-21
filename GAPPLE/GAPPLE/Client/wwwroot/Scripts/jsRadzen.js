@@ -179,6 +179,34 @@ function gridNavegacionTeclado(idGrid) {
     if (window.__gridNavegacion[idGrid]) return;
     window.__gridNavegacion[idGrid] = true;
 
+    // La grilla está virtualizada: al scrollear saca del DOM las filas que no se ven. Si la celda que
+    // se está editando sale del DOM con el foco, el navegador no dispara "change" y lo tipeado se pierde
+    // (el usuario cargaba una cantidad, scrolleaba con la rueda sin Enter/Tab y el producto quedaba en 0).
+    // Antes de scrollear (rueda/touchpad o click en la barra) se confirma la celda sacándole el foco.
+    // No se escucha "scroll": la navegación con flechas hace scrollIntoView y perdería el foco recién movido.
+    const confirmarCeldaEnEdicion = function (e) {
+        const a = document.activeElement;
+        if (!a || !a.classList || !a.classList.contains('editable-cell') || e.target === a) return;
+        const grid = document.getElementById(idGrid);
+        if (grid && grid.contains(a)) a.blur();
+    };
+    document.addEventListener('wheel', confirmarCeldaEnEdicion, { capture: true, passive: true });
+    document.addEventListener('pointerdown', confirmarCeldaEnEdicion, true);
+
+    // Cantidades (inputmode numeric): si lo tipeado no es un entero, ParseEntero (OrdenCarga) lo deja en 0
+    // y avisa. Si el producto ya estaba en 0 Blazor no redibuja el input y seguía mostrando "1,5":
+    // se pone en 0 después de que .NET procesó el change. "10," / "10.00" sí son válidos (toman 10).
+    document.addEventListener('change', function (e) {
+        const t = e.target;
+        if (!t.classList || !t.classList.contains('editable-cell') || t.getAttribute('inputmode') !== 'numeric') return;
+        const grid = document.getElementById(idGrid);
+        if (!grid || !grid.contains(t)) return;
+        const v = t.value.trim();
+        const m = /^[-+]?(\d+)([.,]0*)?$/.exec(v);
+        if (v === '' || (m && Number(m[1]) <= 2147483647)) return; // mismo criterio que int.TryParse
+        setTimeout(function () { t.value = '0'; }, 0);
+    }, true);
+
     document.addEventListener('keydown', function (e) {
         const t = e.target;
         if (!t.classList || !t.classList.contains('editable-cell')) return;

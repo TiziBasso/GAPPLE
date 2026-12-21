@@ -282,7 +282,7 @@
                 <RadzenDataGridColumn Visible=@(orden.Factura || orden.Presupuesto) Property="@nameof(ProductoOrden.CantidadProbador)" Title="Prob." Width="100px" TextAlign="TextAlign.Right" Filterable=false>
                     <Template Context="data">
                         <input type="text" class="rz-textbox rz-textbox-grid editable-cell" style="width:100%; height:20px; text-align:right;"
-                               value="@data.CantidadProbador" @onchange="@(e => data.CantidadProbador = ParseEntero(e.Value, data.CantidadProbador))"
+                               value="@data.CantidadProbador" @onchange="@(e => data.CantidadProbador = ParseEntero(e.Value))"
                                onfocus="this.select()" autocomplete="off" inputmode="numeric" data-validate="number" arrowKeyBlocker />
                     </Template>
                     <FooterTemplate>
@@ -292,7 +292,7 @@
                 <RadzenDataGridColumn Visible=@(orden.Factura || orden.Presupuesto) Property="@nameof(ProductoOrden.CantidadObsequio)" Title="Obseq." Width="100px" TextAlign="TextAlign.Right" Filterable=false>
                     <Template Context="data">
                         <input type="text" class="rz-textbox rz-textbox-grid editable-cell" style="width:100%; height:20px; text-align:right;"
-                               value="@data.CantidadObsequio" @onchange="@(e => data.CantidadObsequio = ParseEntero(e.Value, data.CantidadObsequio))"
+                               value="@data.CantidadObsequio" @onchange="@(e => data.CantidadObsequio = ParseEntero(e.Value))"
                                onfocus="this.select()" autocomplete="off" inputmode="numeric" data-validate="number" arrowKeyBlocker />
                     </Template>
                     <FooterTemplate>
@@ -488,6 +488,9 @@ else
         if (tCatalogo.Result == null)
             NotificarErrorCatalogo();
         var nuevo = tCatalogo.Result ?? new();
+        // Órdenes cargadas antes de la grilla unificada pueden tener el mismo SKU en más de un renglón
+        // (p. ej. repetido en el Excel): se suman, si no al guardar quedaba solo el último.
+        var yaVolcados = new HashSet<string>();
         foreach (var d in orden.Detalle)
         {
             var fila = nuevo.FirstOrDefault(x => x.CodigoProducto == d.CodProducto);
@@ -496,6 +499,14 @@ else
                 // Producto que ya no está en el catálogo (pasivo, sin familia, etc.): se conserva en la orden
                 fila = new ProductoOrden { IdProducto = d.IdProducto, CodigoProducto = d.CodProducto, Descripcion = d.Descripcion };
                 nuevo.Add(fila);
+            }
+
+            if (!yaVolcados.Add(d.CodProducto))
+            {
+                fila.CantidadSeleccionada += d.Cantidad;
+                fila.CantidadProbador += d.CantidadProbador;
+                fila.CantidadObsequio += d.CantidadObsequio;
+                continue;
             }
 
             fila.CantidadSeleccionada = d.Cantidad;
@@ -628,6 +639,20 @@ else
     {
         DialogService.Close();
         if (productos == null || !productos.Any()) return;
+
+        // Un SKU puede venir en varias filas del archivo: se suman las cantidades.
+        // Antes se asignaba fila por fila y quedaba solo la última (se perdían unidades sin aviso).
+        productos = productos
+            .GroupBy(p => p.CodigoProducto)
+            .Select(g =>
+            {
+                var p = g.First();
+                p.CantidadSeleccionada = g.Sum(x => x.CantidadSeleccionada);
+                p.CantidadProbador = g.Sum(x => x.CantidadProbador);
+                p.CantidadObsequio = g.Sum(x => x.CantidadObsequio);
+                return p;
+            })
+            .ToList();
 
         if (catalogo.Any(EstaCargado))
         {
@@ -853,11 +878,21 @@ else
 
     // Las celdas son <input> comunes (no componentes): con cientos de filas, un componente por celda
     // hacía que cada cambio redibujara la grilla en segundos. La navegación con flechas va por JS.
-    static int ParseEntero(object valor, int actual)
+    int ParseEntero(object valor)
     {
         var s = valor?.ToString()?.Trim();
         if (string.IsNullOrEmpty(s)) return 0;
-        return int.TryParse(s, out var n) ? n : actual;
+        if (int.TryParse(s, out var n)) return n;
+
+        // "10," / "10." / "10,00": se escapa la tecla decimal del teclado numérico. Se toma la parte entera.
+        var m = System.Text.RegularExpressions.Regex.Match(s, @"^([-+]?\d+)[.,]0*$");
+        if (m.Success && int.TryParse(m.Groups[1].Value, out n)) return n;
+
+        // Cualquier otra cosa se ignoraba en silencio y la celda seguía mostrando lo tipeado: se avisa y
+        // queda en 0 (la celda la resetea gridNavegacionTeclado en jsRadzen.js, Blazor no la redibuja si ya era 0).
+        NotificationService.Notify(NotificationSeverity.Warning, "Cantidad inválida",
+            $"\"{s}\" no es una cantidad entera: queda en 0. Corrija la celda.", 6000);
+        return 0;
     }
 
     static decimal? ParseDecimal(object valor)
@@ -871,7 +906,7 @@ else
 
     void SetCantidad(ProductoOrden producto, object valor)
     {
-        producto.CantidadSeleccionada = ParseEntero(valor, producto.CantidadSeleccionada);
+        producto.CantidadSeleccionada = ParseEntero(valor);
         ActualizarComplemento(producto);
     }
 
